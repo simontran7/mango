@@ -1,0 +1,707 @@
+/* Latin Modern Sans: the font of the beamer decks (lmodern + beamer's sans default). */
+@font-face { font-family: "Latin Modern Sans"; src: url("/fonts/lmsans10-regular.otf") format("opentype"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Latin Modern Sans"; src: url("/fonts/lmsans10-oblique.otf") format("opentype"); font-weight: 400; font-style: italic; }
+@font-face { font-family: "Latin Modern Sans"; src: url("/fonts/lmsans10-bold.otf") format("opentype"); font-weight: 700; font-style: normal; }
+@font-face { font-family: "Latin Modern Sans"; src: url("/fonts/lmsans10-boldoblique.otf") format("opentype"); font-weight: 700; font-style: italic; }
+/* Jost: the old site's sans, used for callout titles (NOTE, WARNING, …). */
+@font-face { font-family: "Jost"; src: url("/fonts/jost-normal-latin.woff2") format("woff2"); font-weight: 100 900; font-style: normal; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Jost"; src: url("/fonts/jost-normal-latin-ext.woff2") format("woff2"); font-weight: 100 900; font-style: normal; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+/* Code font carried over from the old field-notes site. */
+@font-face { font-family: "Cascadia Code"; src: url("/fonts/cascadia-code-normal-latin.woff2") format("woff2"); font-weight: 200 700; font-style: normal; }
+@font-face { font-family: "Cascadia Code"; src: url("/fonts/cascadia-code-italic-latin.woff2") format("woff2"); font-weight: 200 700; font-style: italic; }
+
+:root {
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, Cantarell, "Noto Sans", sans-serif;
+  --font-body: "Latin Modern Sans", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", ui-monospace, monospace;
+  --font-callout: "Jost", var(--font-ui);
+
+  --bg: #ffffff;
+  --bg-pane: #f6f6f6;
+  --bg-raised: #ffffff;
+  --bg-code: #fafafa;
+  --text: #222222;
+  --muted: #8a8a8a;
+  --border: #e4e4e4;
+  --accent: #8a8f5c;
+  --accent-soft: rgba(138, 143, 92, 0.14);
+  --unresolved: #a0662a;
+  /* See-through: the selection layer sits above the text, which shows through it. */
+  --selection: rgba(138, 143, 92, 0.3);
+
+  --hl-keyword: #0033b3;
+  --hl-string: #067d17;
+  --hl-number: #1750eb;
+  --hl-comment: #8c8c8c;
+  --hl-function: #00627a;
+  --hl-type: #080808;
+  --hl-punct: #080808;
+
+  --heading: var(--text);
+  --warning-hl: #f5c542;
+  /* Links in the bullets' olive (the accent), fading lighter on hover as on willzahary.com. */
+  --link: var(--accent);
+  --link-hover: #b5b98c;
+  --inline-code-text: #222222;
+  --code-text: #080808;
+  --code-bg: transparent;
+  --hl-constant: #871094;
+  --hl-meta: #9e880d;
+
+  /* Old site: GitHub alert colors as RGB triples, and the definition box. */
+  --note: 9, 105, 218;
+  --tip: 26, 127, 55;
+  --important: 130, 80, 223;
+  --warning: 154, 103, 0;
+  --caution: 209, 36, 47;
+  --env-definition: #8a8f5c;
+  --env-definition-bg: #f3f4ec;
+  --env-title-text: #ffffff;
+
+  --code-border: #e4e4e4;
+  --code-pill-bg: #ebecf0;
+  --code-pill-text: #6c707e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e1e;
+    --bg-pane: #262626;
+    --bg-raised: #2a2a2a;
+    --bg-code: #2b2d30;
+    --text: #dadada;
+    --muted: #808080;
+    --border: #333333;
+    --accent: #a9ae7a;
+    --accent-soft: rgba(169, 174, 122, 0.16);
+    --unresolved: #d39a5c;
+    --selection: rgba(169, 174, 122, 0.3);
+
+    --hl-keyword: #cf8e6d;
+    --hl-string: #6aab73;
+    --hl-number: #2aacb8;
+    --hl-comment: #7a7e85;
+    --hl-function: #56a8f5;
+    --hl-type: #bcbec4;
+    --hl-punct: #bcbec4;
+
+    --note: 68, 147, 248;
+    --tip: 63, 185, 80;
+    --important: 171, 125, 248;
+    --warning: 210, 153, 34;
+    --caution: 248, 81, 73;
+    --env-definition: #62664a;
+    --env-definition-bg: #25261f;
+    --env-title-text: #f3f1ee;
+
+    --link: var(--accent);
+    --link-hover: #cfd2a6;
+    --inline-code-text: #bcbec4;
+    --code-text: #bcbec4;
+    --code-bg: #1e1f22;
+    --hl-constant: #c77dbb;
+    --hl-meta: #b3ae60;
+    --code-border: #333333;
+    --code-pill-bg: #2b2d30;
+    --code-pill-text: #9da0a8;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  overflow: hidden;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+[hidden] { display: none !important; }
+kbd {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-raised);
+}
+
+/* Layout */
+#app {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  height: 100vh;
+}
+#sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-pane);
+}
+#sidebar { border-right: 1px solid var(--border); }
+/* Like a native sidebar: clicks select rows, never text. The name box stays editable. */
+#sidebar, #note-header, .context-menu { -webkit-user-select: none; user-select: none; }
+#sidebar input { -webkit-user-select: text; user-select: text; }
+/* The hidden sidebar leaves the grid, so #main takes the only column. */
+#app.sidebar-hidden { grid-template-columns: minmax(0, 1fr); }
+#app.sidebar-hidden #sidebar { display: none; }
+#sidebar-toggle { display: flex; padding: 3px; margin-left: -4px; border-radius: 4px; color: var(--muted); flex-shrink: 0; }
+#main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+@media (max-width: 800px) {
+  #app { grid-template-columns: 200px minmax(0, 1fr); }
+}
+
+.pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  flex-shrink: 0;
+  font-weight: 400;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+}
+#folder-name {
+  min-width: 0;
+  padding: 2px 4px;
+  margin-left: -4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+#folder-name:hover { background: var(--accent-soft); }
+#note-path { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden; }
+.crumb { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.crumb svg, .crumb-sep svg { flex-shrink: 0; }
+.crumb.current { color: var(--text); flex-shrink: 0; }
+.crumb-sep { display: inline-flex; flex-shrink: 0; opacity: 0.8; }
+.sidebar-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 8px 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  text-align: left;
+}
+.sidebar-search:hover { color: var(--text); background: var(--accent-soft); }
+#save-state { font-size: 12px; }
+/* Edit / read toggle: shows the current mode's icon, like Obsidian. */
+#mode-toggle { display: flex; padding: 3px; margin-right: -4px; border-radius: 4px; color: var(--muted); flex-shrink: 0; }
+#mode-toggle .icon-read, #mode-toggle.reading .icon-edit { display: none; }
+#mode-toggle.reading .icon-read { display: block; }
+.icon-button:hover, .text-button:hover { color: var(--text); background: var(--accent-soft); }
+.text-button { padding: 4px 6px; border-radius: 4px; color: var(--muted); }
+.primary-button {
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+/* File tree, after VS Code's explorer */
+#tree { flex: 1; overflow: auto; padding: 4px 0 24px; font-size: 14px; }
+#tree ul { list-style: none; margin: 0; padding: 0; }
+.tree-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 26px;
+  padding-right: 8px;
+  text-align: left;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  border-radius: 0;
+}
+.tree-row:hover { background: var(--accent-soft); }
+.tree-row.selected { background: var(--accent-soft); }
+.tree-row.active { color: var(--accent); }
+#tree:focus-within .tree-row.selected, .tree-row:focus-visible { border-color: var(--accent); outline: none; }
+.tree-twisty { flex: 0 0 16px; height: 16px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.tree-twisty svg { transition: transform 0.1s; }
+.tree-folder.open .tree-twisty svg { transform: rotate(90deg); }
+.tree-icon { flex: 0 0 16px; height: 16px; margin: 0 4px 0 2px; display: flex; color: var(--muted); }
+.tree-row.active .tree-icon { color: var(--accent); }
+.tree-asset { color: var(--muted); }
+/* Drag and drop: the folder a drop lands in, or the whole tree for the root. */
+.tree-row.drop-target { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+#tree.drop-root { background: color-mix(in srgb, var(--accent) 6%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
+.tree-label { overflow: hidden; text-overflow: ellipsis; padding-left: 2px; }
+/* Indent guides show while the pointer is over the tree, as in VS Code. */
+#tree ul ul { position: relative; }
+#tree:hover ul ul::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--guide, 16px);
+  border-left: 1px solid var(--border);
+  pointer-events: none;
+}
+.tree-input { display: flex; align-items: center; height: 26px; padding-right: 8px; }
+.tree-input input {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--accent);
+  outline: none;
+  padding: 1px 4px;
+}
+.tree-actions { display: flex; gap: 2px; opacity: 0; transition: opacity 0.1s; }
+#sidebar:hover .tree-actions, .tree-actions:focus-within { opacity: 1; }
+.icon-button { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border-radius: 4px; color: var(--muted); }
+.tree-actions .icon-button:hover { color: var(--text); background: var(--accent-soft); }
+
+/* Welcome */
+#welcome { margin: auto; text-align: center; max-width: 420px; padding: 24px; }
+#welcome h1 { font-weight: 700; font-size: 30px; margin: 0 0 8px; }
+#welcome p { color: var(--muted); }
+#welcome .hint { margin-top: 32px; line-height: 2; font-size: 12px; }
+
+/* Palette */
+#palette {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.25);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+  z-index: 10;
+}
+.palette-box {
+  width: min(640px, 90vw);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+#palette-input {
+  width: 100%;
+  padding: 14px 16px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  outline: none;
+}
+#palette-list { list-style: none; margin: 0; padding: 6px; max-height: 55vh; overflow: auto; }
+#palette-list:empty { display: none; }
+#palette-list li { padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+#palette-list li.selected { background: var(--accent-soft); }
+.palette-label { display: flex; justify-content: space-between; gap: 12px; }
+.palette-detail { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.palette-excerpt { color: var(--muted); font-size: 13px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Editor */
+#editor { flex: 1; min-height: 0; overflow: hidden; }
+#editor .cm-editor { height: 100%; background: var(--bg); }
+#editor .cm-editor.cm-focused { outline: none; }
+#editor .cm-scroller { font-family: var(--font-body); font-size: 18px; line-height: 1.5; }
+/* Latin Modern is drawn for print; unhinted at 18px it renders light and soft.
+   A hairline stroke thickens it toward how the PDF decks look. */
+#editor .cm-content { -webkit-text-stroke: 0.2px currentColor; text-rendering: geometricPrecision; }
+#editor .cm-content .katex, #editor .cm-codeblock, #editor .cm-inline-code { -webkit-text-stroke: 0; }
+#editor .cm-content {
+  max-width: 750px;
+  margin: 0 auto;
+  padding: 4rem 1.5rem 40vh;
+  caret-color: var(--text);
+}
+#editor .cm-cursor { border-left-color: var(--text); }
+#editor .cm-selectionBackground,
+#editor .cm-focused .cm-selectionBackground { background: var(--selection) !important; }
+/* Above the line backgrounds (callouts, boxes, code), which would hide it;
+   translucent, so the text under it stays readable. */
+#editor .cm-selectionLayer { z-index: 1 !important; pointer-events: none; }
+.cm-selectionMatch { background: var(--accent-soft); }
+
+/* Headings, as on the old site: GitHub's sizes, centered h1, a rule under h2.
+   `#editor .cm-line` outranks CodeMirror's own line padding, which otherwise wins. */
+.cm-heading { font-weight: 700; line-height: 1.2; color: var(--heading); }
+#editor .cm-line.cm-h1 { font-size: 2em; text-align: center; padding-bottom: 0.3em; }
+#editor .cm-line.cm-h2 { font-size: 1.5em; padding-top: 0.9em; padding-bottom: 0.4em; border-bottom: 1px solid var(--border); }
+#editor .cm-line.cm-h3 { font-size: 1.25em; padding-top: 0.6em; }
+#editor .cm-line.cm-h4 { font-size: 1em; padding-top: 0.4em; }
+#editor .cm-line.cm-h5 { font-size: 0.875em; padding-top: 0.4em; }
+#editor .cm-line.cm-h6 { font-size: 0.85em; padding-top: 0.4em; }
+
+.cm-em { font-style: italic; }
+.cm-strong { font-weight: 700; }
+.cm-strike { text-decoration: line-through; color: var(--muted); }
+.cm-inline-code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  font-variant-ligatures: none;
+  background: var(--bg-code);
+  color: var(--inline-code-text);
+  border-radius: 6px;
+  padding: 0.15em 0.4em;
+  /* Each wrapped fragment gets its own rounded ends. */
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+/* Links: bold, no underline, color shift on hover (old site), in the definition-box olive. */
+.cm-link { color: var(--link); font-weight: 600; cursor: pointer; transition: color 0.2s ease; }
+.cm-link:hover { color: var(--link-hover); }
+/* The highlighter colors link text in nested spans; let them follow the link's color and hover. */
+.cm-link span { color: inherit; transition: inherit; }
+.cm-unresolved { color: var(--unresolved); opacity: 0.85; }
+.cm-link-source, .cm-math-source { color: var(--muted); }
+.cm-math-source { font-family: var(--font-mono); font-size: 0.85em; }
+
+.cm-math { cursor: text; }
+.katex { font-size: 1.05em; }
+.cm-math-block { text-align: center; padding: 0.3em 0; cursor: text; overflow-x: auto; overflow-y: hidden; }
+.cm-math-source-block { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-code); }
+
+/* Code blocks: a bordered box with a language pill, as on the old site. Each line
+   draws its share of the box: sides always, top and bottom on the fence lines. */
+.cm-codeblock {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  line-height: 1.6;
+  font-variant-ligatures: none;
+  tab-size: 4;
+  color: var(--code-text);
+  background: var(--code-bg);
+  border-left: 1px solid var(--code-border);
+  border-right: 1px solid var(--code-border);
+  padding: 0 1.5rem !important;
+}
+/* The fence line holds the pill at the box's top-left, like the old absolutely-placed one. */
+.cm-code-first { border-top: 1px solid var(--code-border); border-radius: 8px 8px 0 0; padding: 0.5rem 0.5rem 0.55rem !important; color: var(--muted); }
+.cm-code-last { border-bottom: 1px solid var(--code-border); border-radius: 0 0 8px 8px; padding-bottom: 0.6rem !important; color: var(--muted); }
+.cm-code-first.cm-code-last { border-radius: 8px; }
+/* While editing, the raw ``` shows instead of the pill: line it up with the code below. */
+.cm-code-first.cm-code-fence-source { padding-left: 1.5rem !important; }
+.cm-code-lang {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  line-height: 1.4;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  background: var(--code-pill-bg);
+  color: var(--code-pill-text);
+  cursor: text;
+}
+.cm-code-lang:empty { display: none; }
+.cm-fence-lang { font-family: var(--font-ui); font-size: 0.95em; }
+
+.cm-tikz { display: flex; justify-content: center; padding: 0.6em 0; color: var(--text); cursor: text; overflow-x: auto; }
+.cm-tikz svg { max-width: 100%; height: auto; }
+.cm-tikz-error { display: block; }
+.cm-tikz-error pre { font-family: var(--font-mono); font-size: 0.8em; background: var(--bg-code); padding: 8px 12px; border-radius: 6px; white-space: pre-wrap; }
+.cm-widget-error { font-family: var(--font-ui); font-size: 13px; color: var(--caution); }
+
+.cm-image img { display: block; max-width: 100%; height: auto; margin: 0.6em auto; border-radius: 6px; }
+/* A figure with its caption, like the decks' art slides: \scriptsize, muted, italic. */
+.cm-figure { text-align: center; padding: 0.4em 0; }
+.cm-figure img { max-height: 70vh; margin: 0 auto 0.5em; }
+.cm-figcaption { font-size: 0.7em; font-style: italic; color: var(--muted); }
+/* <details><summary>Sources</summary>: a Notion-style toggle. Closed, the block
+   folds to this one line; open, the chevron turns and the content shows. */
+/* The summary line is built like a top-level bullet line (see BulletWidget):
+   6px + 1em padding with a -1em hanging indent, and the chevron an inline
+   block exactly 1em wide, like .cm-bullet. So the title starts where list
+   text starts, and the triangle sits in the dot's slot. */
+#editor .cm-line.cm-summary-line { padding-left: calc(6px + 1em); text-indent: -1em; }
+.cm-summary-chevron {
+  display: inline-block;
+  width: 1em;
+  text-indent: 0;
+  vertical-align: baseline;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+.cm-summary-chevron:hover { color: var(--accent); }
+/* Full size. The triangle's center is 0.53em into its 1em box; shifted to the
+   dot's center (~0.25em into its slot), and its middle to the capitals' middle. */
+.cm-summary-chevron svg { display: block; width: 1em; height: 1em; position: relative; left: -0.28em; top: 0.15em; transition: transform 0.12s; }
+.cm-summary-chevron.open svg { transform: rotate(90deg); }
+/* Lines of an open toggle, indented under its title, like a nested list. */
+#editor .cm-line.cm-details-body { margin-left: 1em; }
+/* Enumerate numbers in the structure color, as beamer draws them. */
+.cm-list-number { color: var(--accent); }
+
+.cm-quote { border-left: 3px solid var(--border); padding-left: 1em !important; }
+
+/* Callouts: GitHub alert style with a light tint (old site). Lines draw the box:
+   the title line its top padding, the last line its bottom padding. The bar is
+   in px: an em width follows each line's font size, so the bar would step. */
+.cm-callout {
+  --c: var(--note);
+  border-left: 4px solid rgb(var(--c));
+  background-color: color-mix(in srgb, rgb(var(--c)) 8%, var(--bg));
+  padding: 0 1.25rem !important;
+  font-size: 0.95em;
+}
+.cm-callout.cm-box-title { padding-top: 1rem !important; padding-bottom: 0.6rem !important; color: rgb(var(--c)); font-size: 1em; font-family: var(--font-callout); font-weight: 500; }
+.cm-callout.cm-box-last { padding-bottom: 1rem !important; }
+.cm-callout-tip { --c: var(--tip); }
+.cm-callout-important { --c: var(--important); }
+.cm-callout-warning { --c: var(--warning); }
+.cm-callout-caution { --c: var(--caution); }
+.cm-callout-label { display: inline-flex; align-items: center; gap: 0.5rem; margin-right: 0.5rem; cursor: text; }
+.cm-callout .cm-callout-label svg { flex-shrink: 0; }
+
+/* Definitions: a solid title bar over a bordered, tinted body. */
+.cm-env {
+  --c: var(--env-definition);
+  --cb: var(--env-definition-bg);
+  background: var(--cb);
+  border-left: 1px solid var(--c);
+  border-right: 1px solid var(--c);
+  padding: 0 1rem !important;
+}
+.cm-env.cm-box-title {
+  background: var(--c);
+  color: var(--env-title-text);
+  font-weight: 700;
+  border-radius: 6px 6px 0 0;
+  padding: 0.25em 1rem !important;
+}
+/* Source shown on the title line (cursor on it): highlight colors like the
+   accent olive would vanish into the bar, so everything takes the bar's text color. */
+.cm-env.cm-box-title span:not(.cm-callout-label) { color: inherit; }
+.cm-env.cm-box-first { padding-top: 0.6rem !important; }
+.cm-env.cm-box-last { border-bottom: 1px solid var(--c); border-radius: 0 0 6px 6px; padding-bottom: 0.6rem !important; }
+.cm-env.cm-box-title.cm-box-last { border-radius: 6px; }
+.cm-env-name::before { content: "("; }
+.cm-env-name::after { content: ")"; }
+.cm-env .cm-link-source, .cm-callout .cm-link-source { color: inherit; }
+
+/* Block widgets inside a box (math, TikZ, tables) carry the box's classes, so
+   they keep its sides and tint; code inside a box is a filled inset instead. */
+.cm-math-block.cm-callout, .cm-tikz.cm-callout, .cm-table.cm-callout,
+.cm-math-block.cm-env, .cm-tikz.cm-env, .cm-table.cm-env { padding-top: 0.3em !important; padding-bottom: 0.3em !important; }
+.cm-callout.cm-codeblock {
+  border-right: 0;
+  border-left: 4px solid rgb(var(--c));
+  border-radius: 0;
+  background: linear-gradient(var(--bg-code), var(--bg-code)) content-box, color-mix(in srgb, rgb(var(--c)) 8%, var(--bg));
+}
+.cm-env.cm-codeblock {
+  border-color: var(--c);
+  border-radius: 0;
+  background: linear-gradient(var(--bg-code), var(--bg-code)) content-box, var(--cb);
+}
+.cm-callout.cm-codeblock.cm-code-first, .cm-env.cm-codeblock.cm-code-first { border-top: 0; }
+.cm-callout.cm-codeblock.cm-code-last, .cm-env.cm-codeblock.cm-code-last { border-bottom: 0; }
+.cm-env.cm-codeblock.cm-box-last { border-bottom: 1px solid var(--c); border-radius: 0 0 6px 6px; }
+
+/* Bullets: beamer's [circle] item, the math bullet glyph raised 1.25pt (≈0.11em at 11pt)
+   in the structure color. Sub-items are \small in beamer, so their bullet is too.
+   The widget's width (set inline) is the whole prefix, so text starts 1em after it. */
+.cm-bullet { display: inline-block; text-indent: 0; color: var(--accent); }
+.cm-bullet-glyph { display: inline-block; position: relative; top: -0.11em; }
+.cm-bullet-glyph .katex { font-size: 1em; }
+.cm-bullet-nested { font-size: 0.9em; }
+/* Checklists: a drawn checkbox instead of the native one. */
+.cm-task {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  /* Inputs don't inherit font size; without this, em is the browser's ~13px. */
+  font: inherit;
+  width: 0.85em;
+  height: 0.85em;
+  margin: 0 0.5em 0 0.05em;
+  /* Centers the box on the capitals: -0.08em + 0.85em / 2 ≈ half of Latin Modern's cap height. */
+  vertical-align: -0.08em;
+  border: 1.5px solid var(--muted);
+  border-radius: 4px;
+  background: var(--bg);
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+.cm-task:hover { border-color: var(--accent); }
+.cm-task:checked { background: var(--accent); border-color: var(--accent); }
+.cm-task:checked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 85% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 85% no-repeat;
+}
+.cm-task-done { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.cm-hr { display: inline-block; width: 100%; height: 1px; background: var(--border); vertical-align: middle; cursor: text; }
+
+.cm-table { overflow-x: auto; padding: 0.4em 0; cursor: text; }
+.cm-table table { border-collapse: collapse; font-size: 0.95em; }
+.cm-table th, .cm-table td { border: 1px solid var(--border); padding: 0.4em 0.8em; }
+.cm-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--text) 3%, transparent); }
+.cm-table th { background: var(--bg-pane); font-weight: 700; }
+.cm-table code { font-family: var(--font-mono); font-size: 0.85em; }
+.cm-cell-image { display: block; max-width: 160px; max-height: 160px; border-radius: 4px; }
+.cm-table td { vertical-align: middle; }
+.cm-table-source { font-family: var(--font-mono); font-size: 0.85em; }
+
+/* Autocomplete */
+.cm-tooltip { background: var(--bg-raised) !important; border: 1px solid var(--border) !important; border-radius: 10px; font-family: var(--font-ui); }
+/* Completion menus ("/" commands, [[links]]): a rounded floating card. */
+.cm-tooltip.cm-tooltip-autocomplete {
+  padding: 4px;
+  overflow: hidden;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  min-width: 220px;
+  max-height: 18em;
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  line-height: 1.3;
+}
+.cm-tooltip-autocomplete .cm-completionLabel { color: var(--text); }
+.cm-tooltip-autocomplete .cm-completionMatchedText { text-decoration: none; font-weight: 600; }
+.cm-tooltip-autocomplete .cm-completionDetail { margin-left: auto; font-style: normal; font-size: 12px; color: var(--muted); }
+.cm-tooltip-autocomplete ul li[aria-selected] { background: var(--accent-soft) !important; color: var(--text) !important; }
+.cm-completionDetail { color: var(--muted); margin-left: 1em; font-style: normal !important; }
+
+/* Find widget (src/editor/findWidget.ts), after VS Code's */
+.cm-searchMatch { background: color-mix(in srgb, var(--warning-hl) 35%, transparent); border-radius: 2px; }
+.cm-searchMatch-selected { background: color-mix(in srgb, var(--warning-hl) 70%, transparent); }
+.find-widget {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 6px 4px 2px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.find-rows { display: flex; flex-direction: column; gap: 4px; }
+.find-row { display: flex; align-items: center; gap: 2px; }
+.find-row[hidden] { display: none; }
+.find-field {
+  display: flex;
+  align-items: center;
+  width: 250px;
+  height: 26px;
+  padding: 0 2px 0 8px;
+  margin-right: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.find-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.find-widget.invalid .find-rows > .find-row:first-child .find-field { border-color: rgb(var(--caution)); }
+.find-field input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  outline: none;
+}
+.find-field input::placeholder { color: var(--muted); }
+.find-toggle, .find-button, .find-expander {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 3px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.find-toggle:hover, .find-button:hover, .find-expander:hover { color: var(--text); background: var(--accent-soft); }
+.find-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.find-word { text-decoration: underline; text-underline-offset: 2px; }
+.find-expander { height: 26px; align-self: stretch; height: auto; }
+.find-expander svg { transition: transform 0.1s; }
+.find-expander.open svg { transform: rotate(90deg); }
+.find-status { min-width: 72px; padding: 0 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.find-widget.empty .find-status { color: rgb(var(--caution)); }
+
+/* Right-click menu on tree rows */
+.context-menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+}
+.context-item { display: block; width: 100%; padding: 5px 10px; border-radius: 5px; text-align: left; }
+.context-item:hover { background: var(--accent-soft); }
+.context-item.danger { color: rgb(var(--caution)); }
+.context-item.danger:hover { background: color-mix(in srgb, rgb(var(--caution)) 12%, transparent); }
+
+/* PDF pane: a toolbar over PDF.js's scrolling page list. */
+#pdf-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--bg-pane); }
+.pdf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 40px;
+  padding: 0 12px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+}
+.pdf-pages { display: flex; align-items: center; gap: 4px; }
+.pdf-pages input { width: 3.5em; text-align: center; }
+.pdf-zoom { display: flex; align-items: center; gap: 2px; }
+.pdf-zoom .icon-button { display: flex; padding: 3px; border-radius: 4px; color: var(--muted); }
+.pdf-toolbar input {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  outline: none;
+}
+.pdf-toolbar input:focus { border-color: var(--accent); }
+#pdf-find { margin-left: auto; width: 200px; }
+#pdf-host { position: relative; flex: 1; min-height: 0; }
+/* PDF.js needs its scroll container absolutely positioned. */
+.pdf-host .pdf-scroller { position: absolute; inset: 0; overflow: auto; }
+.pdf-host .pdfViewer { padding: 16px 0; }
+.pdf-host .pdfViewer .page { margin: 0 auto 16px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); border-radius: 2px; overflow: hidden; }
+
+/* A PDF embedded in a note. */
+.cm-pdf-embed { margin: 0.6em 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-family: var(--font-ui); }
+.cm-pdf-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 4px 12px; font-size: 12px; color: var(--muted); background: var(--bg-pane); border-bottom: 1px solid var(--border); }
+.cm-pdf-host { position: relative; height: 520px; background: var(--bg-pane); color: var(--muted); font-size: 12px; display: flex; align-items: center; justify-content: center; }
+.cm-pdf-host.pdf-host { display: block; }
