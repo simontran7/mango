@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Notes",
+  "productName": "Poutine",
   "version": "0.1.0",
   "identifier": "app.notes.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Notes",
+        "title": "Poutine",
         "width": 1280,
         "height": 820,
         "minWidth": 640,

@@ -9,7 +9,7 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     host: host || false,
-    watch: { ignored: ["**/src-tauri/**", "**/_stash/**"] },
+    watch: { ignored: ["**/backend/**", "**/_stash/**"] },
   },
   build: { target: "es2022", chunkSizeWarningLimit: 2000 },
 });

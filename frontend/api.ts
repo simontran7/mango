@@ -1,4 +1,4 @@
-// Typed wrappers around the Rust commands in src-tauri/src/lib.rs.
+// Typed wrappers around the Rust commands in backend/src/lib.rs.
 
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -51,6 +51,9 @@ export const api = {
   /** Opens a folder file (an image, say) in the system's default app. */
   /** Folder-relative path of an image `target` that note `from` refers to. */
   assetPath: (target: string, from: string) => invoke<string | null>("asset_path", { target, from }),
+  /** Saves bytes as `name` (or a free variant) in folder `dir` ("" = root); its root-relative path. */
+  saveFile: (dir: string, name: string, bytes: Uint8Array) =>
+    invoke<string>("save_file", bytes, { headers: { dir: encodeURIComponent(dir), name: encodeURIComponent(name) } }),
   /** A folder file's raw bytes (root-relative path). */
   readFile: (path: string) => invoke<ArrayBuffer>("read_file", { path }),
   openAsset: (path: string) => invoke<void>("open_asset", { path }),

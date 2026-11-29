@@ -1,7 +1,7 @@
 // Builds the editor state for one note: markdown with math, live preview,
 // "/" commands, and link clicks.
 
-import { autocompletion, type Completion, type CompletionContext, type CompletionResult, snippet } from "@codemirror/autocomplete";
+import { autocompletion, closeBrackets, closeBracketsKeymap, type Completion, type CompletionContext, type CompletionResult, snippet } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -12,6 +12,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { livePreview, readingExtension, readingMode, toggleDetails } from "./livePreview";
+import { plainPunctuation } from "./plainPunctuation";
 import { renumberLists } from "./renumber";
 import { DetailsSyntax, MathSyntax } from "./syntax";
 import { notePath } from "./widgets";
@@ -51,6 +52,8 @@ export interface EditorHooks {
   importImage(): Promise<string | null>;
   /** Saves a pasted or dropped image beside the note; its note-relative path, or null. */
   saveImage(file: File): Promise<string | null>;
+  /** Saves a file dropped from Finder beside the note; the markup to insert for it, or null. */
+  saveDropped(file: File): Promise<string | null>;
 }
 
 const highlight = HighlightStyle.define([
@@ -163,7 +166,14 @@ export function createState(doc: string, path: string, hooks: EditorHooks, readi
     doc,
     extensions: [
       readingMode.of(readingExtension(reading)),
+      // macOS spellcheck underlines; no autocorrect or auto-capitals in a notes editor.
+      EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
+      // Typing an opener adds its closer; typing the closer steps over it. No
+      // single quote (apostrophes) and no * (bullets), which would misfire in prose.
+      closeBrackets(),
+      EditorState.languageData.of(() => [{ closeBrackets: { brackets: ["(", "[", "{", "`", '"'] } }]),
       renumberLists,
+      plainPunctuation,
       notePath.of(path),
       history(),
       drawSelection(),
@@ -174,7 +184,7 @@ export function createState(doc: string, path: string, hooks: EditorHooks, readi
       findWidget(),
       livePreview,
       autocompletion({ override: [slashCommands(hooks)], icons: false }),
-      keymap.of([{ key: "Mod-k", run: insertLink }, { key: "Mod-b", run: toggleWrap("**") }, { key: "Mod-i", run: toggleWrap("_") }, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+      keymap.of([...closeBracketsKeymap, { key: "Mod-k", run: insertLink }, { key: "Mod-b", run: toggleWrap("**") }, { key: "Mod-i", run: toggleWrap("_") }, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) hooks.onChange();
       }),
@@ -182,6 +192,18 @@ export function createState(doc: string, path: string, hooks: EditorHooks, readi
         // A pasted image (a screenshot, an image copied from a browser or Finder)
         // is saved under images/ beside the note and inserted as <img>.
         paste(event, view) {
+          // A URL pasted over selected text makes that text a link to it.
+          const pasted = event.clipboardData?.getData("text/plain").trim() ?? "";
+          const sel = view.state.selection.main;
+          if (!sel.empty && /^https?:\/\/\S+$/i.test(pasted)) {
+            const text = view.state.sliceDoc(sel.from, sel.to);
+            if (!text.includes("\n") && !/^https?:\/\//i.test(text)) {
+              event.preventDefault();
+              const insert = `[${text}](${pasted})`;
+              view.dispatch({ changes: { from: sel.from, to: sel.to, insert }, selection: { anchor: sel.from + insert.length } });
+              return true;
+            }
+          }
           const file = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
           if (!file) return false;
           event.preventDefault();
@@ -198,6 +220,30 @@ export function createState(doc: string, path: string, hooks: EditorHooks, readi
             view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length } });
             view.focus();
           });
+          return true;
+        },
+        // Files dropped from Finder: copied beside the note and inserted where
+        // they land (images and PDFs show; other files become links).
+        drop(event, view) {
+          const files = [...(event.dataTransfer?.files ?? [])];
+          if (!files.length) return false;
+          event.preventDefault();
+          const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
+          void (async () => {
+            const parts: string[] = [];
+            for (const file of files) {
+              const markup = await hooks.saveDropped(file);
+              if (markup) parts.push(markup);
+            }
+            if (!parts.length) return;
+            const pos = Math.min(at, view.state.doc.length);
+            const line = view.state.doc.lineAt(pos);
+            // Each on its own line, so images and PDFs render as blocks.
+            const before = pos > line.from ? "\n" : "";
+            const insert = `${before}${parts.join("\n")}\n`;
+            view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } });
+            view.focus();
+          })();
           return true;
         },
         mousedown(event) {

@@ -15,6 +15,7 @@ import {
   HrWidget,
   ImageWidget,
   MathWidget,
+  MermaidWidget,
   TableWidget,
   PdfEmbedWidget,
   TikzWidget,
@@ -220,7 +221,8 @@ function build(state: EditorState): DecorationSet {
         case "Strikethrough":
         case "InlineCode": {
           const cls = { Emphasis: "cm-em", StrongEmphasis: "cm-strong", Strikethrough: "cm-strike", InlineCode: "cm-inline-code" }[name];
-          mark(from, to, { class: cls });
+          // No spellcheck squiggles under code.
+          mark(from, to, name === "InlineCode" ? { class: cls, attributes: { spellcheck: "false" } } : { class: cls });
           if (!touches(from, to)) {
             hideChildren(node, name === "InlineCode" ? "CodeMark" : name === "Strikethrough" ? "StrikethroughMark" : "EmphasisMark");
           }
@@ -296,6 +298,14 @@ function build(state: EditorState): DecorationSet {
             const source = `${text(code.from, code.to).replace(/^\s*>\s?/gm, "")}\n`;
             block(from, to, Decoration.replace({ widget: new TikzWidget(source, boxClass(from, to)), block: true }));
             return false;
+          }
+          if (lang === "mermaid" && code && closed && !editing) {
+            const source = text(code.from, code.to).replace(/^\s*>\s?/gm, "");
+            block(from, to, Decoration.replace({ widget: new MermaidWidget(source, boxClass(from, to)), block: true }));
+            return false;
+          }
+          for (let n = doc.lineAt(from).number; n <= doc.lineAt(to).number; n++) {
+            marks.push(Decoration.line({ attributes: { spellcheck: "false" } }).range(doc.line(n).from));
           }
           lineClass(from, to, (n, first, last) =>
             `cm-codeblock${n === first ? " cm-code-first" : ""}${n === first && editing ? " cm-code-fence-source" : ""}${n === last && closed ? " cm-code-last" : ""}`,
@@ -422,7 +432,13 @@ function build(state: EditorState): DecorationSet {
 
         case "TaskMarker": {
           const checked = /x/i.test(text(from, to));
-          if (checked) lineClass(from, from, "cm-task-done");
+          if (checked) {
+            lineClass(from, from, "cm-task-done");
+            // One strike under the item's text (not the checkbox or the space after it).
+            // Added before the text's own marks, so it wraps them and draws one line.
+            const start = text(to, to + 1) === " " ? to + 1 : to;
+            mark(start, lineEnd(from), { class: "cm-task-text" });
+          }
           if (!touches(from, to)) replace(from, to, Decoration.replace({ widget: new CheckboxWidget(checked) }));
           return;
         }

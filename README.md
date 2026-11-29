@@ -1,6 +1,6 @@
-# Notes
+# Poutine
 
-A desktop app for writing notes in a folder of Markdown files, built with Tauri: the interface in `src/` (TypeScript, Vite, CodeMirror) and the native side in `src-tauri/` (Rust).
+A desktop app for writing notes in a folder of Markdown files, built with Tauri: the interface in `frontend/` (TypeScript, Vite, CodeMirror) and the native side in `backend/` (Rust).
 
 ## Requirements
 
@@ -28,4 +28,4 @@ This opens the app and reloads it as the code changes. Keep the terminal open; c
 npm run tauri build
 ```
 
-The first build takes a few minutes. It produces `src-tauri/target/release/bundle/macos/Notes.app`: drag it into `/Applications` and open it like any other app. Rebuild after making changes to pick them up.
+The first build takes a few minutes. It produces `backend/target/release/bundle/macos/Poutine.app`: drag it into `/Applications` and open it like any other app. Rebuild after making changes to pick them up.

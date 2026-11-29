@@ -11,6 +11,8 @@ import { api, type NoteMeta, type Tree } from "./api";
 import { readingExtension, readingMode, refreshPreview } from "./editor/livePreview";
 import { imageActions, pdfActions } from "./editor/widgets";
 import { openMenu } from "./ui/contextMenu";
+import { iconFor } from "./ui/fileIcons";
+import { createOutline } from "./ui/outline";
 import { mountPdf, type PdfHandle } from "./ui/pdfView";
 import { createState, type EditorHooks } from "./editor/setup";
 import { fuzzyScore, openPalette, type PaletteItem } from "./ui/palette";
@@ -53,8 +55,7 @@ function joinPath(base: string, href: string): string | null {
   return parts.join("/");
 }
 
-const CRUMB_FOLDER = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.75 4.5a1.75 1.75 0 0 1 1.75-1.75h2.4l1.6 1.6h5a1.75 1.75 0 0 1 1.75 1.75v5.65a1.75 1.75 0 0 1-1.75 1.75H3.5a1.75 1.75 0 0 1-1.75-1.75z"/></svg>`;
-const CRUMB_NOTE = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 1.75h4.25l3.25 3.25v7.75a1.75 1.75 0 0 1-1.75 1.75h-5.75a1.75 1.75 0 0 1-1.75-1.75v-9.25a1.75 1.75 0 0 1 1.75-1.75z"/><path d="M9.25 1.75v2.5a.75.75 0 0 0 .75.75h2.5"/></svg>`;
+const CRUMB_FOLDER = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.75 4.5a1.75 1.75 0 0 1 1.75-1.75h2.4l1.6 1.6h5a1.75 1.75 0 0 1 1.75 1.75v5.65a1.75 1.75 0 0 1-1.75 1.75H3.5a1.75 1.75 0 0 1-1.75-1.75z"/></svg>`;
 const CRUMB_SEP = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>`;
 
 /** Shows `path` (without `.md`) as folder crumbs ending in the note. */
@@ -65,7 +66,12 @@ function setBreadcrumbs(path: string): void {
       const last = i === parts.length - 1;
       const crumb = document.createElement("span");
       crumb.className = last ? "crumb current" : "crumb";
-      crumb.innerHTML = last ? CRUMB_NOTE : CRUMB_FOLDER;
+      if (last) {
+        // Notes come in without ".md" (see bare()); PDFs keep their extension.
+        const file = iconFor(/\.[^./]+$/.test(part) ? part : `${part}.md`, 16);
+        crumb.innerHTML = file.html;
+        crumb.classList.add(file.cls);
+      } else crumb.innerHTML = CRUMB_FOLDER;
       crumb.append(part);
       if (last) return [crumb];
       const sep = document.createElement("span");
@@ -92,11 +98,21 @@ function closePdf(): void {
   $("pdf-pane").hidden = true;
 }
 
+/** Whether a folder is open; the empty screen only offers "Open folder" when none is. */
+let folderOpen = false;
+/** The open folder's path, to remember the last note per folder. */
+let folderRoot: string | null = null;
+
 function showEditor(show: boolean, message?: string): void {
   closePdf();
+  // The whole row (editor and outline) goes, or it would keep the space and push the welcome down.
+  $("editor-row").hidden = !show;
   $("editor").hidden = !show;
   $("welcome").hidden = show;
-  if (message) $("welcome").querySelector("p")!.textContent = message;
+  // The shortcut hints below already list ⌘N, so the message doesn't repeat it.
+  $("welcome").querySelector("p")!.textContent =
+    message ?? (folderOpen ? "Pick a note from the sidebar." : "Open a folder of markdown files to start.");
+  $("welcome-open").hidden = folderOpen;
 }
 
 function setTree(next: Tree): void {
@@ -130,6 +146,7 @@ function save(): Promise<void> {
 
 const hooks: EditorHooks = {
   onChange() {
+    outline.schedule();
     if (reloading) return;
     dirty = true;
     setStatus("Edited");
@@ -140,6 +157,27 @@ const hooks: EditorHooks = {
     if (!current) return null;
     try {
       return await api.importImage(current);
+    } catch (error) {
+      setStatus(String(error));
+      return null;
+    }
+  },
+  async saveDropped(file) {
+    if (!current) return null;
+    const dir = dirOf(current);
+    const isImage = file.type.startsWith("image/");
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    // Images go in images/ beside the note, as pasted ones do; everything else beside it.
+    const target = isImage ? (dir ? `${dir}/images` : "images") : dir;
+    try {
+      const saved = await api.saveFile(target, file.name || "file", new Uint8Array(await file.arrayBuffer()));
+      const rel = dir ? saved.slice(dir.length + 1) : saved;
+      const url = encodeURI(rel);
+      const name = rel.slice(rel.lastIndexOf("/") + 1);
+      setTree(await api.listTree());
+      if (isImage) return `<img src="${url.replace(/"/g, "&quot;")}" alt="" width="480">`;
+      if (isPdf) return `![](${url})`;
+      return `[${name.replace(/\.md$/i, "")}](${url})`;
     } catch (error) {
       setStatus(String(error));
       return null;
@@ -196,9 +234,11 @@ async function openNote(path: string, line?: number, heading?: string): Promise<
     }
     current = path;
     dirty = false;
+    if (folderRoot) localStorage.setItem(`last-note:${folderRoot}`, path);
     view.setState(state);
     // A cached note may have been left in the other mode.
     view.dispatch({ effects: readingMode.reconfigure(readingExtension(reading)) });
+    outline.refresh();
     setBreadcrumbs(bare(path));
     setStatus("");
     showEditor(true);
@@ -286,6 +326,16 @@ const treeHandlers: TreeHandlers = {
     setTree(await api.listTree());
   },
   openPdf: (path) => void openPdf(path),
+  async importFiles(_dir, files) {
+    for (const { dir, file } of files) {
+      try {
+        await api.saveFile(dir, file.name || "file", new Uint8Array(await file.arrayBuffer()));
+      } catch (error) {
+        setStatus(String(error));
+      }
+    }
+    setTree(await api.listTree());
+  },
   openAsset(path) {
     api.openAsset(path).catch((error) => setStatus(String(error)));
   },
@@ -304,8 +354,8 @@ const treeHandlers: TreeHandlers = {
       dirty = false;
       current = null;
       setBreadcrumbs("");
-      setStatus("");
-      showEditor(false, "Moved to the Trash.");
+      showEditor(false);
+      setStatus("Moved to the Trash");
     }
     setTree(await api.listTree());
   },
@@ -324,19 +374,24 @@ async function openFolder(path?: string): Promise<void> {
   await save();
   try {
     const info = await api.openFolder(path);
+    folderOpen = true;
+    folderRoot = info.root;
     states.clear();
     recent.length = 0;
     current = null;
     $("folder-name").textContent = info.root.split(/[\\/]/).pop() ?? info.root;
-    $("folder-name").title = `${info.root}\nClick to open another folder (${IS_MAC ? "⌘" : "Ctrl"} ⇧ O)`;
+    $("folder-name").title = `${info.root}\nClick to open another folder (${IS_MAC ? "⌘" : "Ctrl"} O)`;
     setBreadcrumbs("");
     setTree(info);
     const depth = (n: NoteMeta) => n.path.split("/").length;
-    const start =
-      info.notes.filter((n) => /(^|\/)(readme|index)\.md$/i.test(n.path)).sort((a, b) => depth(a) - depth(b))[0] ??
-      info.notes[0];
-    if (start) await openNote(start.path);
-    else showEditor(false, `This folder has no notes yet. Press ${IS_MAC ? "⌘" : "Ctrl"} N to make one.`);
+    const start = info.notes.find((n) => depth(n) === 1 && /^(readme|index)\.md$/i.test(n.path));
+    // Reopen the note last open in this folder; else a top-level README/index.
+    const last = localStorage.getItem(`last-note:${info.root}`);
+    const resume = last && info.notes.some((n) => n.path === last) ? last : null;
+    if (resume) await openNote(resume);
+    else if (start) await openNote(start.path);
+    else if (info.notes.length) showEditor(false);
+    else showEditor(false, "This folder has no notes yet.");
   } catch (error) {
     if (path) setStatus(String(error));
     showEditor(false);
@@ -435,10 +490,12 @@ window.addEventListener(
   (e) => {
     if (!(IS_MAC ? e.metaKey : e.ctrlKey) || e.altKey) return;
     const key = e.key.toLowerCase();
-    if ((key === "p" || key === "o") && !e.shiftKey) quickSwitcher();
+    // ⌘P switches notes; ⌘O is the Mac's "Open…", here a folder.
+    if (key === "p" && !e.shiftKey) quickSwitcher();
     else if (key === "f" && e.shiftKey) folderSearch();
     else if (key === "n" && !e.shiftKey) startCreate("note");
-    else if (key === "o" && e.shiftKey) void pickFolder();
+    else if (key === "o" && !e.shiftKey) void pickFolder();
+    else if (key === "o" && e.shiftKey) toggleOutline();
     else if (key === "\\") toggleSidebar();
     else if (key === "e" && !e.shiftKey) setReading(!reading);
     else if (key === "f" && !e.shiftKey && pdf) ($("pdf-find") as HTMLInputElement).select();
@@ -519,6 +576,17 @@ $("pdf-find").addEventListener("keydown", (e) => {
   const query = (e.target as HTMLInputElement).value;
   if (query) pdf?.find(query, e.shiftKey);
 });
+
+/** The outline panel, on the right; open or closed is remembered across launches. */
+const outline = createOutline(view, $("outline"));
+function toggleOutline(show = $("outline").hidden === true): void {
+  $("outline").hidden = !show;
+  $("outline-toggle").classList.toggle("active", show);
+  localStorage.setItem("outline", show ? "1" : "");
+  outline.refresh();
+}
+toggleOutline(localStorage.getItem("outline") === "1");
+$("outline-toggle").addEventListener("click", () => toggleOutline());
 
 /** Hides the file tree to write without it; remembered across launches. */
 function toggleSidebar(hide = !$("app").classList.contains("sidebar-hidden")): void {

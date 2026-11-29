@@ -93,6 +93,21 @@ fn on_fs_event(app: &AppHandle, event: notify::Event) {
         if path.is_dir() {
             open.index.add_folder(&rel);
             change.folders = true;
+            // A folder moved in whole (restored from the Trash, dragged from
+            // Finder) raises one event for itself, none for what's inside.
+            let (files, dirs) = folder::scan(path);
+            for dir in dirs {
+                open.index.add_folder(&format!("{rel}/{dir}"));
+            }
+            for file in files {
+                let inner = format!("{rel}/{file}");
+                if !folder::is_note(&inner) {
+                    open.index.add_asset(&inner);
+                } else if let Ok(content) = fs::read_to_string(path.join(&file)) {
+                    open.index.upsert(&inner, content);
+                    change.changed.push(inner);
+                }
+            }
         } else if path.is_file() {
             if !is_note {
                 open.index.add_asset(&rel);
@@ -454,6 +469,46 @@ fn save_image(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Resul
     })
 }
 
+/// Saves a file dropped from Finder (the raw request body) into the folder
+/// named by the `dir` header (root-relative, "" for the root), as the `name`
+/// header or a free variant of it (name-2.pdf, …). Returns its root-relative path.
+#[tauri::command]
+fn save_file(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Result<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected file bytes".into());
+    };
+    let header = |key: &str| request.headers().get(key).and_then(|v| v.to_str().ok()).map(percent_decode);
+    let dir = header("dir").unwrap_or_default();
+    let name = header("name").ok_or("missing name")?;
+    let file = Path::new(&name);
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let ext = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    with_open(&state, |v| {
+        let folder_abs = if dir.is_empty() { v.root.clone() } else { folder::resolve(&v.root, &dir)? };
+        fs::create_dir_all(&folder_abs).map_err(|e| format!("can't create {dir}: {e}"))?;
+        let mut name = format!("{stem}{ext}");
+        let mut n = 2;
+        while folder_abs.join(&name).exists() {
+            name = format!("{stem}-{n}{ext}");
+            n += 1;
+        }
+        let rel = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+        if folder::is_note(&rel) {
+            let content = String::from_utf8_lossy(bytes).into_owned();
+            v.written.insert(rel.clone(), hash(&content));
+            folder::write_atomic(&folder_abs.join(&name), &content).map_err(|e| format!("can't save {name}: {e}"))?;
+            v.index.upsert(&rel, content);
+        } else {
+            fs::write(folder_abs.join(&name), bytes).map_err(|e| format!("can't save {name}: {e}"))?;
+            v.index.add_asset(&rel);
+        }
+        if !dir.is_empty() {
+            v.index.add_folder(&dir);
+        }
+        Ok(rel)
+    })
+}
+
 /// A folder file's raw bytes (a PDF, say), sent as binary rather than JSON.
 #[tauri::command]
 async fn read_file(state: State<'_, AppState>, path: String) -> Result<tauri::ipc::Response> {
@@ -514,8 +569,30 @@ async fn render_tikz(state: State<'_, AppState>, code: String) -> Result<String>
         .map_err(|e| e.to_string())?
 }
 
+/// The webview's typing behavior lives in the app's own macOS preferences, and
+/// for an app embedding WebKit, "check spelling while typing" starts off.
+/// Turn it on, as Safari has it, and turn off the substitutions that would
+/// rewrite Markdown: smart quotes, smart dashes, text replacement, autocorrect.
+#[cfg(target_os = "macos")]
+fn configure_text_checking() {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    let defaults = NSUserDefaults::standardUserDefaults();
+    for (key, on) in [
+        ("WebContinuousSpellCheckingEnabled", true),
+        ("WebGrammarCheckingEnabled", false),
+        ("WebAutomaticSpellingCorrectionEnabled", false),
+        ("WebAutomaticQuoteSubstitutionEnabled", false),
+        ("WebAutomaticDashSubstitutionEnabled", false),
+        ("WebAutomaticTextReplacementEnabled", false),
+    ] {
+        defaults.setBool_forKey(on, &NSString::from_str(key));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    configure_text_checking();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -532,6 +609,7 @@ pub fn run() {
             move_path,
             import_image,
             save_image,
+            save_file,
             open_asset,
             read_file,
             asset_path,

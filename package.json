@@ -1,5 +1,5 @@
 {
-  "name": "notes",
+  "name": "poutine",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -23,6 +23,7 @@
     "@tauri-apps/api": "^2.12.5",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "katex": "^0.19.1",
+    "mermaid": "^12.4.0",
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
