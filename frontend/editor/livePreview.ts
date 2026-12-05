@@ -25,7 +25,7 @@ import {
   PdfEmbedWidget,
   ToggleWidget,
 } from "./widgets";
-import { detailsEnd, openDetails, toggleDetails } from "./details";
+import { detailsEnd, openDetails, type Title, titleOn, toggleDetails } from "./details";
 import { filesChanged, isBrokenLink } from "./knownFiles";
 import { readingFacet } from "./reading";
 import { htmlAttr, notePath } from "./widgets/base";
@@ -136,14 +136,10 @@ function build(state: EditorState): DecorationSet {
    */
   const details = (from: number) => {
     const open = doc.lineAt(from);
-    let sum: { line: ReturnType<typeof doc.line>; m: RegExpExecArray } | null = null;
-    for (let n = open.number; n <= Math.min(doc.lines, open.number + 2) && !sum; n++) {
-      const line = doc.line(n);
-      const m = /<summary>(.*?)<\/summary>/i.exec(line.text);
-      if (m) sum = { line, m };
-    }
-    if (!sum) return;
-    const { line, m } = sum;
+    let title: Title | null = null;
+    for (let n = open.number; n <= Math.min(doc.lines, open.number + 2) && !title; n++) title = titleOn(doc.line(n));
+    if (!title) return;
+    const line = title.line;
     const end = detailsEnd(state, from);
     const endLine = end === null ? null : doc.lineAt(end);
     const bodyFirst = line.number + 1;
@@ -157,10 +153,8 @@ function build(state: EditorState): DecorationSet {
     // chevron is (a selection over the whole toggle starts there, not on a
     // hidden line with no place on screen).
     const tagFrom = open.from;
-    const titleFrom = line.from + m.index + "<summary>".length;
-    const titleTo = titleFrom + m[1].length;
-    replace(tagFrom, titleFrom, Decoration.replace({ widget: new ToggleWidget(isOpen) }));
-    hide(titleTo, line.to);
+    replace(tagFrom, title.from, Decoration.replace({ widget: new ToggleWidget(isOpen) }));
+    hide(title.to, line.to);
     // The visual line starts at `<details>`, so its line decoration goes there.
     lineClass(open.from, open.from, "cm-summary-line");
 

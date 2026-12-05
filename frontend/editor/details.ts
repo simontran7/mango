@@ -1,7 +1,8 @@
-// State for `<details>` toggles: which are open, and where a block starts and ends.
+// `<details>` toggles, edited like Notion's: which are open, where each one's
+// tags and title sit, and the keys and edits that keep the hidden tags whole.
 
 import { Annotation, EditorSelection, EditorState, type Line, type SelectionRange, StateEffect, StateField } from "@codemirror/state";
-import { type EditorView, keymap } from "@codemirror/view";
+import { type EditorView, type KeyBinding, keymap } from "@codemirror/view";
 
 /** Opens or closes the `<details>` block whose `<summary>` line starts at this position. */
 export const toggleDetails = StateEffect.define<number>();
@@ -32,6 +33,89 @@ export const openDetails = StateField.define<ReadonlySet<number>>({
   },
 });
 
+const SUMMARY = /<summary>(.*?)<\/summary>/i;
+const OPENER_LINE = /^\s*<details\b[^>]*>\s*$/i;
+const CLOSING = /^\s*<\/details>\s*$/i;
+
+/** Where the title sits on a `<summary>…</summary>` line. */
+export interface Title {
+  line: Line;
+  /** Start of the `<summary>` tag. */
+  tag: number;
+  /** The title text, between the tags. */
+  from: number;
+  to: number;
+}
+
+/** Returns the title on `line`, or null when it has no `<summary>…</summary>`. */
+export function titleOn(line: Line): Title | null {
+  const m = SUMMARY.exec(line.text);
+  if (!m) return null;
+  const tag = line.from + m.index;
+  const from = tag + "<summary>".length;
+  return { line, tag, from, to: from + m[1].length };
+}
+
+/**
+ * A toggle in the document: a `<details>` line (or a `<details>` before the
+ * `<summary>` on one line), its title, and its `</details>` line.
+ */
+export class Toggle {
+  private constructor(
+    /** Start of the line holding `<details>`. */
+    readonly from: number,
+    readonly title: Title,
+    /** End of the line holding the matching `</details>`, or null when there is none. */
+    readonly end: number | null,
+  ) {}
+
+  /** Returns the toggle titled on `line`, or null. */
+  static titledOn(state: EditorState, line: Line): Toggle | null {
+    const title = titleOn(line);
+    if (!title) return null;
+    const doc = state.doc;
+    let from: number;
+    if (/<details\b/i.test(line.text.slice(0, title.tag - line.from))) from = line.from;
+    else if (line.number > 1 && /^\s*<details\b/i.test(doc.line(line.number - 1).text)) from = doc.line(line.number - 1).from;
+    else return null;
+    return new Toggle(from, title, detailsEnd(state, from));
+  }
+
+  /** Returns the toggle whose `<details>` line or title holds `pos`, or null. */
+  static taggedAt(state: EditorState, pos: number): Toggle | null {
+    const doc = state.doc;
+    const line = doc.lineAt(pos);
+    if (OPENER_LINE.test(line.text)) {
+      const toggle = line.number < doc.lines ? Toggle.titledOn(state, doc.line(line.number + 1)) : null;
+      return toggle?.from === line.from ? toggle : null;
+    }
+    return Toggle.titledOn(state, line);
+  }
+
+  /** Returns the toggle whose body holds `pos`, or null. */
+  static around(state: EditorState, pos: number): Toggle | null {
+    const summary = enclosingSummary(state, pos);
+    return summary === null ? null : Toggle.titledOn(state, state.doc.lineAt(summary));
+  }
+
+  /** Returns the innermost whole toggle holding `pos`, tags included, or null. */
+  static at(state: EditorState, pos: number): Toggle | null {
+    const toggle = Toggle.taggedAt(state, pos) ?? Toggle.around(state, pos);
+    return toggle?.end == null || pos > toggle.end ? null : toggle;
+  }
+
+  /** Returns whether the toggle shows its body. */
+  isOpen(state: EditorState): boolean {
+    return state.field(openDetails, false)?.has(this.title.line.from) ?? false;
+  }
+
+  /** Returns the whole toggle around this one, or null. */
+  parent(state: EditorState): Toggle | null {
+    const parent = Toggle.around(state, this.from);
+    return parent?.end == null ? null : parent;
+  }
+}
+
 /** Start of the `<summary>` line of the toggle whose body holds `pos`, or null. */
 export function enclosingSummary(state: EditorState, pos: number): number | null {
   const doc = state.doc;
@@ -61,23 +145,21 @@ export function detailsEnd(state: EditorState, from: number): number | null {
   return null;
 }
 
-const CLOSING = /^\s*<\/details>\s*$/i;
+/** Marks this file's own structural edits, which repairToggles leaves alone. */
+const ownEdit = Annotation.define<boolean>();
 
-/** Start of the line holding the `<details>` that opens the toggle titled on `line`, or null. */
-function openerOf(state: EditorState, line: Line, m: RegExpExecArray): number | null {
-  if (/<details\b/i.test(line.text.slice(0, m.index))) return line.from;
-  if (line.number > 1 && /^\s*<details\b/i.test(state.doc.line(line.number - 1).text)) return state.doc.line(line.number - 1).from;
-  return null;
-}
+/** Only markdown marks (`**`, `_`, `~~`, a backtick): hidden while not editing, so no visible width. */
+const onlyMarks = (text: string) => /^[*_~`]*$/.test(text);
 
 /**
  * Where a range must reach, from a toggle's title, to cover all of the toggle
  * the user sees: the end of its last body line with text when open, past the
  * title's line when the open body is blank, and past `</details>` when closed.
  */
-function visibleEnd(state: EditorState, title: Line, end: number, isOpen: boolean): number {
-  if (!isOpen) return end;
+function visibleEnd(state: EditorState, toggle: Toggle, end: number): number {
+  if (!toggle.isOpen(state)) return end;
   const doc = state.doc;
+  const title = toggle.title.line;
   for (let n = doc.lineAt(end).number - 1; n > title.number; n--) {
     const line = doc.line(n);
     if (line.text.trim()) return line.to;
@@ -85,55 +167,22 @@ function visibleEnd(state: EditorState, title: Line, end: number, isOpen: boolea
   return title.to + 1;
 }
 
-/** The innermost toggle holding `pos`, from its `<details>` line start to its `</details>` line end, or null. */
-function toggleAt(state: EditorState, pos: number): { from: number; to: number } | null {
-  const doc = state.doc;
-  const line = doc.lineAt(pos);
-  let opener: number | null = null;
-  if (/^\s*<details\b[^>]*>\s*$/i.test(line.text)) opener = line.from;
-  else {
-    const m = /<summary>(.*?)<\/summary>/i.exec(line.text);
-    const own = m ? openerOf(state, line, m) : null;
-    if (own !== null) opener = own;
-    else {
-      const summary = enclosingSummary(state, pos);
-      if (summary !== null) {
-        const title = doc.lineAt(summary);
-        const tm = /<summary>(.*?)<\/summary>/i.exec(title.text);
-        opener = tm ? openerOf(state, title, tm) : null;
-      }
-    }
-  }
-  if (opener === null) return null;
-  const end = detailsEnd(state, opener);
-  return end === null || pos > end ? null : { from: opener, to: end };
-}
-
-/** Only markdown marks (`**`, `_`, `~~`, a backtick): hidden while not editing, so no visible width. */
-const onlyMarks = (text: string) => /^[*_~`]*$/.test(text);
-
 /** Grows a range that covers all of a toggle the user can see to the hidden tags around it. */
 function wholeToggles(state: EditorState, range: SelectionRange): SelectionRange {
   const doc = state.doc;
   let { from, to } = range;
   let whole = false;
-  const opened = state.field(openDetails, false);
   // Starts at the title: the hidden `<details>` line above goes too, when the
   // range reaches the toggle's last visible line (its body's end when open).
-  const first = doc.lineAt(from);
-  const m = /<summary>(.*?)<\/summary>/i.exec(first.text);
-  if (m && from <= first.from + m.index + "<summary>".length + m[1].length && onlyMarks(doc.sliceString(first.from + m.index + "<summary>".length, from))) {
-    const opener = openerOf(state, first, m);
-    const end = opener === null ? null : detailsEnd(state, opener);
-    if (opener !== null && end !== null) {
-      if (to >= visibleEnd(state, first, end, opened?.has(first.from) ?? false)) {
-        from = opener;
-        whole = true;
-        to = Math.max(to, end);
-      } else if (to > first.to && !doc.sliceString(first.to, to).trim()) {
-        // Title plus some blank lines under it: just the title.
-        to = first.from + m.index + "<summary>".length + m[1].length;
-      }
+  const first = Toggle.titledOn(state, doc.lineAt(from));
+  if (first?.end != null && from <= first.title.to && onlyMarks(doc.sliceString(first.title.from, from))) {
+    if (to >= visibleEnd(state, first, first.end)) {
+      from = first.from;
+      whole = true;
+      to = Math.max(to, first.end);
+    } else if (to > first.title.line.to && !doc.sliceString(first.title.line.to, to).trim()) {
+      // Title plus some blank lines under it: just the title.
+      to = first.title.to;
     }
   }
   // Ends on a toggle's last body line: its hidden `</details>` goes too, when
@@ -142,32 +191,25 @@ function wholeToggles(state: EditorState, range: SelectionRange): SelectionRange
   let next = last.number + 1;
   while (to === last.to && next <= doc.lines && !doc.line(next).text.trim()) next++;
   if (to === last.to && next <= doc.lines && CLOSING.test(doc.line(next).text)) {
-    const summary = enclosingSummary(state, to);
-    if (summary !== null) {
-      const title = doc.lineAt(summary);
-      const tm = /<summary>(.*?)<\/summary>/i.exec(title.text);
-      const opener = tm ? openerOf(state, title, tm) : null;
-      if (opener !== null && opener >= from) {
-        to = doc.line(next).to;
-        whole = true;
-      }
+    const around = Toggle.around(state, to);
+    if (around && around.from >= from) {
+      to = doc.line(next).to;
+      whole = true;
     }
   }
   // From above to a toggle's title: stopping at or before the title's start
   // (none of it picked) ends before the toggle, so a delete leaves it whole. A
   // closed toggle whose title is all picked goes whole, its body out of sight.
   // Anything else stays exact, and repairToggles fixes the tags on delete.
-  const t = whole ? null : toggleAt(state, to);
-  if (t && from < t.from) {
+  const t = whole ? null : Toggle.at(state, to);
+  if (t?.end != null && from < t.from) {
     const line = doc.lineAt(to);
-    const tm = /<summary>(.*?)<\/summary>/i.exec(line.text);
-    if (line.from === t.from && !tm) to = Math.max(from, t.from - 1);
-    else if (tm && openerOf(state, line, tm) === t.from) {
-      const titleFrom = line.from + tm.index + "<summary>".length;
-      const titleTo = titleFrom + tm[1].length;
-      if (to <= titleFrom || onlyMarks(doc.sliceString(titleFrom, to))) to = Math.max(from, t.from - 1);
-      else if ((to >= titleTo || onlyMarks(doc.sliceString(to, titleTo))) && !opened?.has(line.from)) {
-        to = t.to;
+    const title = titleOn(line);
+    if (line.from === t.from && !title) to = Math.max(from, t.from - 1);
+    else if (title && t.title.line.from === line.from) {
+      if (to <= title.from || onlyMarks(doc.sliceString(title.from, to))) to = Math.max(from, t.from - 1);
+      else if ((to >= title.to || onlyMarks(doc.sliceString(to, title.to))) && !t.isOpen(state)) {
+        to = t.end;
         whole = true;
       }
     }
@@ -195,19 +237,17 @@ export const wholeToggleSelection = EditorState.transactionFilter.of((tr) => {
   return [tr, { selection: EditorSelection.create(ranges, tr.selection.mainIndex), sequential: true }];
 });
 
-/** Marks this file's own structural edits, which repairToggles leaves alone. */
-const ownEdit = Annotation.define<boolean>();
-
-/** The toggle around the one starting at `from`, or null. */
-function parentToggle(state: EditorState, from: number): { from: number; to: number } | null {
-  const summary = enclosingSummary(state, from);
-  if (summary === null) return null;
-  const title = state.doc.lineAt(summary);
-  const m = /<summary>(.*?)<\/summary>/i.exec(title.text);
-  const opener = m ? openerOf(state, title, m) : null;
-  const end = opener === null ? null : detailsEnd(state, opener);
-  return opener === null || end === null ? null : { from: opener, to: end };
-}
+/**
+ * A cursor never rests inside a toggle's hidden `<details>` and `<summary>`
+ * tags, where typing would break them: it moves to the title's start.
+ */
+export const cursorOutOfTags = EditorState.transactionFilter.of((tr) => {
+  const main = tr.selection?.main;
+  if (!main?.empty) return tr;
+  const toggle = Toggle.taggedAt(tr.state, main.head);
+  if (!toggle || main.head <= toggle.from || main.head >= toggle.title.from) return tr;
+  return [tr, { selection: EditorSelection.cursor(toggle.title.from), sequential: true }];
+});
 
 /**
  * Keeps toggles whole when a delete (or typing over a selection) takes part
@@ -226,19 +266,13 @@ export const repairToggles = EditorState.transactionFilter.of((tr) => {
   tr.changes.iterChangedRanges((fromA, toA) => {
     if (fromA === toA) return;
     // Toggles the range enters from above: drop what's left of their tags.
-    for (let t = toggleAt(state, toA); t && t.from >= fromA && toA < t.to; t = parentToggle(state, t.from)) {
-      const open = doc.lineAt(t.from);
-      const same = /<summary>(.*?)<\/summary>/i.exec(open.text);
-      const line = same ? open : doc.line(open.number + 1);
-      const m = same ?? /<summary>(.*?)<\/summary>/i.exec(line.text);
-      if (!m) continue;
-      const sOpen = line.from + m.index;
-      const sClose = sOpen + "<summary>".length + m[1].length;
-      const close = doc.lineAt(t.to);
+    for (let t = Toggle.at(state, toA); t?.end != null && t.from >= fromA && toA < t.end; t = t.parent(state)) {
+      const { line, tag, to } = t.title;
+      const close = doc.lineAt(t.end);
       for (const [a, b] of [
-        [t.from, same ? sOpen : line.from],
-        [sOpen, sOpen + "<summary>".length],
-        [sClose, sClose + "</summary>".length],
+        [t.from, line.from === t.from ? tag : line.from],
+        [tag, tag + "<summary>".length],
+        [to, to + "</summary>".length],
         [close.from - 1, close.to],
       ]) {
         if (b > toA) dels.push({ from: Math.max(a, toA), to: b });
@@ -248,16 +282,11 @@ export const repairToggles = EditorState.transactionFilter.of((tr) => {
     // through their end: their `</details>` goes back after the joined line.
     const at = tr.changes.mapPos(toA, 1);
     const lineEnd = tr.newDoc.lineAt(at).to;
-    const inner = toggleAt(state, fromA);
-    if (inner) {
-      const line = doc.lineAt(fromA);
-      const m = /<summary>(.*?)<\/summary>/i.exec(line.text);
-      const titleFrom = m ? line.from + m.index + "<summary>".length : -1;
-      if (m && openerOf(state, line, m) === inner.from && fromA >= titleFrom && toA > titleFrom + m[1].length) {
-        ins.push({ from: at, insert: "</summary>\n" });
-      }
+    const inner = Toggle.at(state, fromA);
+    if (inner && inner.title.line.from === doc.lineAt(fromA).from && fromA >= inner.title.from && toA > inner.title.to) {
+      ins.push({ from: at, insert: "</summary>\n" });
     }
-    for (let t = inner; t && t.from < fromA && toA > doc.lineAt(t.to).from; t = parentToggle(state, t.from)) {
+    for (let t = inner; t?.end != null && t.from < fromA && toA > doc.lineAt(t.end).from; t = t.parent(state)) {
       ins.push({ from: lineEnd, insert: "\n</details>" });
     }
   });
@@ -280,30 +309,19 @@ export function visibleRange(state: EditorState, from: number, to: number): { fr
   if (to > from && to === doc.lineAt(to).from) to--;
   // A whole toggle selected (see wholeToggleSelection) formats as its title.
   const open = doc.lineAt(from);
-  if (/^\s*<details\b[^>]*>\s*$/i.test(open.text) && open.number < doc.lines) {
-    const title = doc.line(open.number + 1);
-    const m = /<summary>(.*?)<\/summary>/i.exec(title.text);
-    const end = m ? detailsEnd(state, open.from) : null;
-    if (m && end !== null && to >= end) return { from: title.from + m.index + 9, to: title.from + m.index + 9 + m[1].length };
-  }
+  const toggle = OPENER_LINE.test(open.text) ? Toggle.taggedAt(state, from) : null;
+  if (toggle?.end != null && to >= toggle.end) return { from: toggle.title.from, to: toggle.title.to };
   return clampToTitle(state, from, to);
 }
 
 /** Moves either end of a range that sits on a toggle title's line onto the title text. */
 function clampToTitle(state: EditorState, from: number, to: number): { from: number; to: number } {
-  const doc = state.doc;
-  const title = (pos: number) => {
-    const line = doc.lineAt(pos);
-    const m = /<summary>(.*?)<\/summary>/i.exec(line.text);
-    if (!m) return null;
-    const start = line.from + m.index + "<summary>".length;
-    return { start, end: start + m[1].length };
+  const clamp = (pos: number) => {
+    const title = titleOn(state.doc.lineAt(pos));
+    return title ? Math.min(Math.max(pos, title.from), title.to) : pos;
   };
-  const a = title(from);
-  if (a) from = Math.min(Math.max(from, a.start), a.end);
-  const b = title(to);
-  if (b) to = Math.min(Math.max(to, b.start), b.end);
-  return { from, to: Math.max(from, to) };
+  from = clamp(from);
+  return { from, to: Math.max(from, clamp(to)) };
 }
 
 /**
@@ -312,22 +330,14 @@ function clampToTitle(state: EditorState, from: number, to: number): { from: num
  * and body stay as ordinary lines. False when `head` isn't at a title's start.
  */
 function unwrapToggle(view: EditorView, line: Line, head: number): boolean {
-  const doc = view.state.doc;
-  const m = /<summary>(.*?)<\/summary>/i.exec(line.text);
-  if (!m) return false;
-  const titleFrom = line.from + m.index + "<summary>".length;
-  if (head !== titleFrom) return false;
-  let openFrom: number;
-  if (/<details\b/i.test(line.text.slice(0, m.index))) openFrom = line.from;
-  else if (line.number > 1 && /^\s*<details\b/i.test(doc.line(line.number - 1).text)) openFrom = doc.line(line.number - 1).from;
-  else return false;
+  const toggle = Toggle.titledOn(view.state, line);
+  if (!toggle || head !== toggle.title.from) return false;
   const changes = [
-    { from: openFrom, to: titleFrom },
-    { from: titleFrom + m[1].length, to: line.to },
+    { from: toggle.from, to: toggle.title.from },
+    { from: toggle.title.to, to: line.to },
   ];
-  const end = detailsEnd(view.state, openFrom);
-  if (end !== null) changes.push({ from: doc.lineAt(end).from - 1, to: end });
-  view.dispatch({ changes, selection: EditorSelection.cursor(openFrom), scrollIntoView: true, annotations: ownEdit.of(true), userEvent: "delete" });
+  if (toggle.end !== null) changes.push({ from: view.state.doc.lineAt(toggle.end).from - 1, to: toggle.end });
+  view.dispatch({ changes, selection: EditorSelection.cursor(toggle.from), scrollIntoView: true, annotations: ownEdit.of(true), userEvent: "delete" });
   return true;
 }
 
@@ -339,19 +349,16 @@ function unwrapToggle(view: EditorView, line: Line, head: number): boolean {
  */
 function toggleEnd(state: EditorState, close: Line): number | null {
   const doc = state.doc;
-  const summary = enclosingSummary(state, close.from);
-  if (summary === null) return null;
-  const title = doc.lineAt(summary);
-  const isOpen = state.field(openDetails, false)?.has(summary) ?? false;
-  if (isOpen) {
-    for (let n = close.number - 1; n > title.number; n--) {
+  const toggle = Toggle.around(state, close.from);
+  if (!toggle) return null;
+  if (toggle.isOpen(state)) {
+    for (let n = close.number - 1; n > toggle.title.line.number; n--) {
       const line = doc.line(n);
       if (!line.text.trim()) continue;
       return CLOSING.test(line.text) ? null : line.to;
     }
   }
-  const m = /<summary>(.*?)<\/summary>/i.exec(title.text);
-  return m ? title.from + m.index + "<summary>".length + m[1].length : null;
+  return toggle.title.to;
 }
 
 /**
@@ -365,16 +372,12 @@ function exitToggle(view: EditorView, head: number): boolean {
   const doc = state.doc;
   const line = doc.lineAt(head);
   if (line.text.trim()) return false;
-  const summary = enclosingSummary(state, head);
-  if (summary === null) return false;
-  const title = doc.lineAt(summary);
-  const m = /<summary>(.*?)<\/summary>/i.exec(title.text);
-  const opener = m ? openerOf(state, title, m) : null;
-  const end = opener === null ? null : detailsEnd(state, opener);
-  if (end === null) return false;
+  const toggle = Toggle.around(state, head);
+  if (toggle?.end == null) return false;
+  const end = toggle.end;
   const close = doc.lineAt(end);
   for (let n = line.number + 1; n < close.number; n++) if (doc.line(n).text.trim()) return false;
-  const onlyLine = line.number === title.number + 1 && close.number === line.number + 1;
+  const onlyLine = line.number === toggle.title.line.number + 1 && close.number === line.number + 1;
   const changes = state.changes([...(onlyLine ? [] : [{ from: line.from - 1, to: line.to }]), { from: end, insert: "\n" }]);
   view.dispatch({
     changes,
@@ -387,89 +390,89 @@ function exitToggle(view: EditorView, head: number): boolean {
 }
 
 /**
+ * Enter in a toggle's title starts its body when open, or a new line after the
+ * toggle when closed, as in Notion; the text after the cursor moves with it.
+ * A cursor in the hidden tags before the title counts as at its start.
+ * False when `head` isn't in a title.
+ */
+function splitTitle(view: EditorView, head: number): boolean {
+  const toggle = Toggle.taggedAt(view.state, head);
+  if (!toggle || head > toggle.title.to) return false;
+  const { line, from, to } = toggle.title;
+  head = Math.max(head, from);
+  const rest = view.state.doc.sliceString(head, to);
+  const at = toggle.end === null || toggle.isOpen(view.state) ? line.to : toggle.end;
+  view.dispatch({
+    changes: [
+      { from: head, to },
+      { from: at, insert: `\n${rest}` },
+    ],
+    // Both changes are in old positions; the deletion before `at` shifts it back.
+    selection: EditorSelection.cursor(at - rest.length + 1),
+    scrollIntoView: true,
+    annotations: ownEdit.of(true),
+    userEvent: "input",
+  });
+  return true;
+}
+
+/**
  * Backspace never eats a toggle's hidden `</details>` line, which would break
  * the toggle and show the raw tag. From the start of the line right after it,
  * Backspace joins that line onto the toggle's end (see `toggleEnd`), or just
  * deletes it when it is blank; from inside the tag, it moves to the toggle's end.
- * Delete at the end of a toggle's last line does nothing.
  */
-export const detailsKeymap = keymap.of([
+function backspace(view: EditorView, head: number): boolean {
+  const doc = view.state.doc;
+  const line = doc.lineAt(head);
+  if (unwrapToggle(view, line, head)) return true;
+  if (CLOSING.test(line.text) && head > line.from && line.number > 1) {
+    const to = toggleEnd(view.state, line);
+    view.dispatch({ selection: EditorSelection.cursor(to ?? doc.line(line.number - 1).to), scrollIntoView: true });
+    return true;
+  }
+  if (head !== line.from || line.number === 1) return false;
+  const close = doc.line(line.number - 1);
+  if (!CLOSING.test(close.text) || close.number === 1) return false;
+  const to = toggleEnd(view.state, close);
+  if (to === null) {
+    view.dispatch({ selection: EditorSelection.cursor(doc.line(close.number - 1).to), scrollIntoView: true });
+    return true;
+  }
+  view.dispatch({
+    changes: [
+      { from: to, insert: line.text },
+      { from: close.to, to: line.to },
+    ],
+    selection: EditorSelection.cursor(to),
+    scrollIntoView: true,
+    annotations: ownEdit.of(true),
+    userEvent: "delete",
+  });
+  return true;
+}
+
+/** Runs `command` on the cursor; false (left to the editor) for a selection. */
+const atCursor =
+  (command: (view: EditorView, head: number) => boolean) =>
+  (view: EditorView): boolean => {
+    const sel = view.state.selection.main;
+    return sel.empty && command(view, sel.head);
+  };
+
+/** The bindings of `detailsKeymap`, exported for tests. */
+export const detailsBindings: KeyBinding[] = [
+  { key: "Enter", run: atCursor((view, head) => exitToggle(view, head) || splitTitle(view, head)) },
+  { key: "Backspace", run: atCursor(backspace) },
   {
-    key: "Enter",
-    run: (view: EditorView) => {
-      const sel = view.state.selection.main;
-      if (!sel.empty) return false;
-      if (exitToggle(view, sel.head)) return true;
-      const doc = view.state.doc;
-      const line = doc.lineAt(sel.head);
-      const m = /<summary>(.*?)<\/summary>/i.exec(line.text);
-      if (!m) return false;
-      const titleFrom = line.from + m.index + "<summary>".length;
-      const titleTo = titleFrom + m[1].length;
-      if (sel.head < titleFrom || sel.head > titleTo) return false;
-      // Notion's toggle: Enter in the title starts the body when open, or a
-      // new line after the toggle when closed. Text after the cursor moves with it.
-      const rest = doc.sliceString(sel.head, titleTo);
-      const opener = /<details\b/i.test(line.text.slice(0, m.index)) ? line.from : line.number > 1 ? doc.line(line.number - 1).from : line.from;
-      const end = detailsEnd(view.state, opener);
-      const isOpen = end === null || (view.state.field(openDetails, false)?.has(line.from) ?? false);
-      const at = isOpen ? line.to : end;
-      view.dispatch({
-        changes: [
-          { from: sel.head, to: titleTo },
-          { from: at, insert: `\n${rest}` },
-        ],
-        // Both changes are in old positions; the deletion before `at` shifts it back.
-        selection: EditorSelection.cursor(at - rest.length + 1),
-        scrollIntoView: true,
-        annotations: ownEdit.of(true),
-        userEvent: "input",
-      });
-      return true;
-    },
-  },
-  {
-    key: "Backspace",
-    run: (view: EditorView) => {
-      const sel = view.state.selection.main;
-      if (!sel.empty) return false;
-      const doc = view.state.doc;
-      const line = doc.lineAt(sel.head);
-      if (unwrapToggle(view, line, sel.head)) return true;
-      if (CLOSING.test(line.text) && sel.head > line.from && line.number > 1) {
-        const to = toggleEnd(view.state, line);
-        view.dispatch({ selection: EditorSelection.cursor(to ?? doc.line(line.number - 1).to), scrollIntoView: true });
-        return true;
-      }
-      if (sel.head !== line.from || line.number === 1) return false;
-      const close = doc.line(line.number - 1);
-      if (!CLOSING.test(close.text) || close.number === 1) return false;
-      const to = toggleEnd(view.state, close);
-      if (to === null) {
-        view.dispatch({ selection: EditorSelection.cursor(doc.line(close.number - 1).to), scrollIntoView: true });
-        return true;
-      }
-      view.dispatch({
-        changes: [
-          { from: to, insert: line.text },
-          { from: close.to, to: line.to },
-        ],
-        selection: EditorSelection.cursor(to),
-        scrollIntoView: true,
-        annotations: ownEdit.of(true),
-        userEvent: "delete",
-      });
-      return true;
-    },
-  },
-  {
+    // Delete at the end of a toggle's last line does nothing.
     key: "Delete",
-    run: (view: EditorView) => {
-      const sel = view.state.selection.main;
-      if (!sel.empty) return false;
+    run: atCursor((view, head) => {
       const doc = view.state.doc;
-      const line = doc.lineAt(sel.head);
-      return sel.head === line.to && line.number < doc.lines && CLOSING.test(doc.line(line.number + 1).text);
-    },
+      const line = doc.lineAt(head);
+      return head === line.to && line.number < doc.lines && CLOSING.test(doc.line(line.number + 1).text);
+    }),
   },
-]);
+];
+
+export const detailsKeymap = keymap.of(detailsBindings);
