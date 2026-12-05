@@ -4,7 +4,7 @@
 import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, type NoteMeta, type Tree } from "../api";
+import { api, CONFLICT, type FolderChange, type NoteMeta, type Tree } from "../api";
 import { readingExtension, readingMode } from "../editor/reading";
 import { filesChanged, setKnownFiles } from "../editor/knownFiles";
 import { createState, type EditorHooks } from "../editor/setup";
@@ -13,7 +13,7 @@ import { fileTree } from "../ui/tree";
 import { $, bare, baseName, dirOf, joinPath, MOD, shiftPath } from "../util";
 import { pickImage, saveDroppedFile, savePastedImage } from "./attachments";
 import { reportError, setBreadcrumbs, setEdited, setStatus } from "./header";
-import { setFolderOpen, showEditor } from "./mainPane";
+import { folderIsOpen, setFolderOpen, showEditor } from "./mainPane";
 import { pref } from "./prefs";
 
 const SAVE_DELAY_MS = 300;
@@ -56,14 +56,15 @@ export function showFile(path: string | null): void {
   fileTree.show(tree, current ?? shownFile);
 }
 
-export function save(): Promise<void> {
+/** Saves the open note if it has edits; `force` overwrites a version changed on disk. */
+export function save(force = false): Promise<void> {
   window.clearTimeout(saveTimer);
   if (!dirty || !current) return saving;
   const path = current;
   const content = view.state.doc.toString();
   dirty = false;
   saving = saving
-    .then(() => api.writeNote(path, content))
+    .then(() => api.writeNote(path, content, force))
     .then(
       async () => {
         if (!dirty) setEdited(false);
@@ -72,10 +73,44 @@ export function save(): Promise<void> {
       },
       (error) => {
         if (path === current) dirty = true;
-        setStatus(`Not saved: ${error}`, "error");
+        if (String(error).startsWith(CONFLICT)) offerConflict(path);
+        else setStatus(`Not saved: ${error}`, "error");
       },
     );
   return saving;
+}
+
+/** The open note changed on disk while it has edits: keep this version or take the disk's. */
+function offerConflict(path: string): void {
+  if (path !== current) return;
+  window.clearTimeout(saveTimer);
+  setStatus(
+    `${baseName(path)} changed on disk`,
+    "warning",
+    [
+      { label: "Keep mine", run: () => void save(true) },
+      { label: "Use disk version", run: () => void reload(path) },
+    ],
+    true,
+  );
+}
+
+/** Replaces the open note's text with what's on disk now, dropping its edits. */
+async function reload(path: string): Promise<void> {
+  if (path !== current) return;
+  try {
+    const text = await api.readNote(path);
+    window.clearTimeout(saveTimer);
+    dirty = false;
+    setEdited(false);
+    if (text === view.state.doc.toString()) return;
+    reloading = true;
+    // The disk's text as it is: no filter reshapes it.
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, filter: false });
+    reloading = false;
+  } catch (error) {
+    reportError(error);
+  }
 }
 
 const hooks: EditorHooks = {
@@ -259,21 +294,27 @@ export async function pickFolder(): Promise<void> {
   if (path) await openFolder(path);
 }
 
-/** Files changed on disk by other programs: refresh the tree, reload the open note. */
-api.onChange(async ({ changed, removed }) => {
+/**
+ * Files changed on disk by other programs: refresh the tree, and reload the
+ * open note, or offer a choice when it has edits of its own.
+ */
+async function takeOutsideChanges({ changed, removed, folders }: FolderChange): Promise<void> {
+  if (!changed.length && !removed.length && !folders) return;
   for (const path of [...changed, ...removed]) if (path !== current) states.delete(path);
   await refreshTree();
-  if (current && removed.includes(current)) {
-    setStatus("Deleted on disk", "warning");
-  } else if (current && changed.includes(current) && !dirty) {
-    const text = await api.readNote(current);
-    if (text !== view.state.doc.toString()) {
-      reloading = true;
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
-      reloading = false;
-    }
+  if (!current) return;
+  if (removed.includes(current)) setStatus("Deleted on disk", "warning");
+  else if (changed.includes(current)) {
+    if (dirty) offerConflict(current);
+    else await reload(current);
   }
-});
+}
 
-// Never lose an edit: save when the window loses focus or closes.
+api.onChange((change) => void takeOutsideChanges(change));
+
+// Never lose an edit: save when the window loses focus or closes. Coming back,
+// catch up on changes the watcher may have missed (sleep, a sync tool).
 window.addEventListener("blur", () => void save());
+window.addEventListener("focus", () => {
+  if (folderIsOpen()) void api.reconcile().then(takeOutsideChanges, () => {});
+});

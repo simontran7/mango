@@ -1,5 +1,7 @@
 //! Notes and folders: reading, saving, creating, and their kept versions.
 
+use std::fs;
+
 use tauri::State;
 
 use crate::history::Version;
@@ -10,14 +12,18 @@ pub fn create_folder(state: State<AppState>, path: String) -> Result<()> {
     state.with_open(|f| f.create_folder(&path))
 }
 
+/// Reads a note outside the lock, then remembers what it read for conflict checks.
 #[tauri::command]
 pub fn read_note(state: State<AppState>, path: String) -> Result<String> {
-    state.with_open(|f| f.read_note(&path))
+    let file = state.with_open(|f| f.resolve(&path))?;
+    let raw = fs::read_to_string(file).map_err(|e| format!("can't read {path}: {e}"))?;
+    state.with_open(|f| Ok(f.note_read(&path, raw)))
 }
 
+/// Saves a note; fails with `open_folder::CONFLICT` if it changed on disk, unless `force`.
 #[tauri::command]
-pub fn write_note(state: State<AppState>, path: String, content: String) -> Result<()> {
-    state.with_open(|f| f.write_note(&path, content))
+pub fn write_note(state: State<AppState>, path: String, content: String, force: Option<bool>) -> Result<()> {
+    state.with_open(|f| f.write_note(&path, &content, force.unwrap_or(false)))
 }
 
 /// Creates an empty note and returns its path. Fails if it already exists.

@@ -14,6 +14,7 @@ const NOTE_BUTTONS = ["history-button", "outline-toggle", "mode-toggle"];
 /** Whether a folder is open; the welcome screen only offers "Open folder" when none is. */
 let folderOpen = false;
 export const setFolderOpen = (open: boolean) => (folderOpen = open);
+export const folderIsOpen = () => folderOpen;
 
 /** Shows the editor, or the welcome screen with `message`. */
 export function showEditor(show: boolean, message?: string): void {

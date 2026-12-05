@@ -4,7 +4,7 @@
 //! `resolve` rejects anything that could escape the root.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 /// Folders that never hold notes, besides hidden ones.
@@ -93,16 +93,28 @@ pub fn scan(root: &Path) -> (Vec<String>, Vec<String>) {
     (files, dirs)
 }
 
-/// Writes to a temporary sibling, then renames, so a crash or a watcher
-/// never sees a half-written note.
+/// Writes to a temporary sibling, flushes it to disk, then renames it over
+/// `path`, so a crash or a watcher never sees a half-written note. The file
+/// keeps the permissions it had.
 pub fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, path)
+    let written = (|| {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        if let Ok(meta) = fs::metadata(path) {
+            fs::set_permissions(&tmp, meta.permissions())?;
+        }
+        fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
 }
 
 #[cfg(test)]

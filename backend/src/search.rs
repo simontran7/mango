@@ -1,6 +1,6 @@
 //! Full-text search over the folder's notes with ripgrep's engine: its regex
-//! matcher, line searcher and gitignore-aware directory walker, linked as
-//! libraries rather than run as an `rg` process.
+//! matcher and line searcher, linked as libraries rather than run as an `rg`
+//! process. Only the notes the index lists are read, never PDFs or images.
 //!
 //! A plain query matches literally; `/pattern/` is a regex. Matching is
 //! smart case, like `rg -S`: case-insensitive unless the query has an
@@ -11,10 +11,8 @@ use std::path::Path;
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::sinks::UTF8;
 use grep_searcher::{BinaryDetection, SearcherBuilder};
-use ignore::WalkBuilder;
 
 use crate::index::snippet;
-use crate::folder;
 
 pub struct Hit {
     pub path: String,
@@ -30,8 +28,10 @@ fn pattern(query: &str) -> String {
     }
 }
 
-/// Matching lines, in path order, stopping after `limit`.
-pub fn search(root: &Path, query: &str, limit: usize) -> Result<Vec<Hit>, String> {
+/// Returns matching lines of the notes at `paths` (folder-relative, in the
+/// order given), stopping after `limit`, or early once `stale` says a newer
+/// search replaced this one.
+pub fn search(root: &Path, paths: &[String], query: &str, limit: usize, stale: impl Fn() -> bool) -> Result<Vec<Hit>, String> {
     let query = query.trim();
     if query.is_empty() {
         return Ok(Vec::new());
@@ -45,28 +45,16 @@ pub fn search(root: &Path, query: &str, limit: usize) -> Result<Vec<Hit>, String
         .binary_detection(BinaryDetection::quit(0))
         .line_number(true)
         .build();
-    let walker = WalkBuilder::new(root)
-        .require_git(false)
-        .sort_by_file_path(|a, b| a.cmp(b))
-        .build();
-
     let mut hits = Vec::new();
-    for entry in walker.flatten() {
-        if hits.len() >= limit {
+    for rel in paths {
+        if limit <= hits.len() || stale() {
             break;
-        }
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
-        let Some(rel) = folder::relative(root, entry.path()) else { continue };
-        if !folder::is_note(&rel) || folder::is_ignored(&rel) {
-            continue;
         }
         let sink = UTF8(|line, text| {
             hits.push(Hit { path: rel.clone(), line: line as usize, text: snippet(text) });
             Ok(hits.len() < limit)
         });
-        if let Err(e) = searcher.search_path(&matcher, entry.path(), sink) {
+        if let Err(e) = searcher.search_path(&matcher, root.join(rel), sink) {
             eprintln!("warning: can't search {rel}: {e}");
         }
     }
@@ -94,24 +82,20 @@ mod tests {
     }
 
     #[test]
-    fn literal_smart_case_regex_and_ignores() {
-        let root = folder(&[
-            ("a.md", "Float bits\nfloat.bits\nnothing"),
-            ("sub/b.md", "FLOAT"),
-            ("c.txt", "float"),
-            (".hidden/d.md", "float"),
-            ("ignored/e.md", "float"),
-            (".gitignore", "ignored/\n"),
-        ]);
+    fn literal_smart_case_and_regex_over_the_given_notes() {
+        let root = folder(&[("a.md", "Float bits\nfloat.bits\nnothing"), ("sub/b.md", "FLOAT"), ("c.md", "float")]);
+        let notes = ["a.md".to_string(), "sub/b.md".to_string()];
+        let find = |query: &str, limit| search(&root, &notes, query, limit, || false);
         // Lowercase query: case-insensitive, and `.` is literal.
-        assert_eq!(found(&search(&root, "float.bits", 10).unwrap()), [("a.md", 2)]);
-        assert_eq!(found(&search(&root, "float", 10).unwrap()), [("a.md", 1), ("a.md", 2), ("sub/b.md", 1)]);
+        assert_eq!(found(&find("float.bits", 10).unwrap()), [("a.md", 2)]);
+        assert_eq!(found(&find("float", 10).unwrap()), [("a.md", 1), ("a.md", 2), ("sub/b.md", 1)]);
         // An uppercase letter makes it case-sensitive.
-        assert_eq!(found(&search(&root, "Float", 10).unwrap()), [("a.md", 1)]);
-        assert_eq!(found(&search(&root, "/^f.*s$/", 10).unwrap()), [("a.md", 1), ("a.md", 2)]);
-        assert_eq!(search(&root, "float", 2).unwrap().len(), 2);
-        assert_eq!(search(&root, "/(/", 10).err().map(|e| e.starts_with("invalid pattern")), Some(true));
-        assert_eq!(search(&root, "float bits", 10).unwrap()[0].text, "Float bits");
+        assert_eq!(found(&find("Float", 10).unwrap()), [("a.md", 1)]);
+        assert_eq!(found(&find("/^f.*s$/", 10).unwrap()), [("a.md", 1), ("a.md", 2)]);
+        assert_eq!(find("float", 2).unwrap().len(), 2);
+        assert_eq!(find("/(/", 10).err().map(|e| e.starts_with("invalid pattern")), Some(true));
+        assert_eq!(find("float bits", 10).unwrap()[0].text, "Float bits");
+        assert!(search(&root, &notes, "float", 10, || true).unwrap().is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 }

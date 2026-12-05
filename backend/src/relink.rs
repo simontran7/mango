@@ -25,6 +25,54 @@ fn relative(from: &str, to: &str) -> String {
     parts.join("/")
 }
 
+/// Returns the folder-relative path a link target in note `note` points to,
+/// or None for URLs, anchors, absolute paths and links leaving the root.
+fn resolve(target: &str, note: &str) -> Option<(String, Option<String>, bool)> {
+    if target.starts_with('#') || target.starts_with('/') || SCHEME.is_match(target) {
+        return None;
+    }
+    let (path, fragment) = match target.split_once('#') {
+        Some((p, f)) => (p, Some(f.to_string())),
+        None => (target, None),
+    };
+    let encoded = path.contains("%20");
+    Some((join(parent_dir(note), &path.replace("%20", " "))?, fragment, encoded))
+}
+
+/// Splits `content` into lines, each with whether it's in (or fences) a code block.
+fn lines_with_code(content: &str) -> impl Iterator<Item = (&str, bool)> {
+    let mut fence: Option<&str> = None;
+    content.split_inclusive('\n').map(move |line| {
+        let trimmed = line.trim_start();
+        let marker = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m));
+        match (fence, marker) {
+            (None, Some(m)) => fence = Some(m),
+            (Some(open), Some(m)) if open == m => fence = None,
+            (Some(_), _) => {}
+            (None, None) => return (line, false),
+        }
+        (line, true)
+    })
+}
+
+/// Returns the folder-relative paths that the links and images of note `note` point to.
+pub fn targets(content: &str, note: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (line, code) in lines_with_code(content) {
+        if code {
+            continue;
+        }
+        for caps in MD_TARGET.captures_iter(line).chain(IMG_SRC.captures_iter(line)) {
+            if let Some((path, _, _)) = resolve(&caps[2], note) {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The new text for one link target, or None to leave it.
 fn retarget(
     target: &str,
@@ -33,16 +81,8 @@ fn retarget(
     moved: &dyn Fn(&str) -> Option<String>,
     exists: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
-    if target.starts_with('#') || target.starts_with('/') || SCHEME.is_match(target) {
-        return None;
-    }
-    let (path, fragment) = match target.split_once('#') {
-        Some((p, f)) => (p, Some(f)),
-        None => (target, None),
-    };
-    let encoded = path.contains("%20");
-    let decoded = path.replace("%20", " ");
-    let old_abs = join(parent_dir(old_note), &decoded)?;
+    let (old_abs, fragment, encoded) = resolve(target, old_note)?;
+    let decoded = target.split('#').next().unwrap_or_default().replace("%20", " ");
     let new_abs = match moved(&old_abs) {
         Some(to) => to,
         None if exists(&old_abs) => old_abs,
@@ -72,27 +112,11 @@ pub fn rewrite(
     exists: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
     let mut out = String::with_capacity(content.len());
-    let mut fence: Option<&str> = None;
     let mut changed = false;
-    for line in content.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        let marker = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m));
-        match (fence, marker) {
-            (None, Some(m)) => {
-                fence = Some(m);
-                out.push_str(line);
-                continue;
-            }
-            (Some(open), Some(m)) if open == m => {
-                fence = None;
-                out.push_str(line);
-                continue;
-            }
-            (Some(_), _) => {
-                out.push_str(line);
-                continue;
-            }
-            _ => {}
+    for (line, code) in lines_with_code(content) {
+        if code {
+            out.push_str(line);
+            continue;
         }
         let fix = |caps: &Captures, target: usize| -> String {
             let t = &caps[target];
@@ -145,6 +169,12 @@ mod tests {
     fn urls_anchors_code_and_unknown_files_stay() {
         let text = "[w](https://x.org) [h](#top) [m](missing.md)\n```\n[c](b.md)\n```\n";
         assert_eq!(run(text, "x.md", "sub/x.md", &[("x.md", "sub/x.md")], &["b.md"]), None);
+    }
+
+    #[test]
+    fn targets_resolve_links_and_images_outside_code() {
+        let text = "[a](../b.md#x) ![i](img/i.png) <img src=\"c.png\"> [u](https://x.org)\n```\n[c](code.md)\n```\n";
+        assert_eq!(targets(text, "notes/n.md"), ["b.md", "notes/c.png", "notes/img/i.png"]);
     }
 
     #[test]

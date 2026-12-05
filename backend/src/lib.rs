@@ -28,6 +28,7 @@ pub fn run() {
             open::open_folder,
             open::pick_folder,
             open::list_tree,
+            open::reconcile,
             notes::create_folder,
             notes::read_note,
             notes::write_note,

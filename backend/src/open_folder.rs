@@ -1,13 +1,16 @@
 //! The folder of notes the app has open, and everything done to it: reading
 //! and saving notes, moving and trashing files, keeping versions, and taking
 //! in changes other programs make.
+//!
+//! The index is kept up to date one file at a time; only `reconcile` reads
+//! the whole folder again, to catch changes the watcher missed.
 
+use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use notify::RecommendedWatcher;
 use serde::Serialize;
 
 use crate::folder;
@@ -16,19 +19,26 @@ use crate::index::{Index, Tree};
 use crate::relink;
 use crate::state::{hash, Result};
 
-/// The open folder: its index, its version history, and what this app wrote.
+/// Starts the error a save returns when the file changed on disk since the
+/// app last read or wrote it, so the frontend can offer to keep either version.
+pub const CONFLICT: &str = "conflict: ";
+
+const BOM: char = '\u{feff}';
+
+/// The open folder: its index, its version history, and what this app last saw on disk.
 pub struct OpenFolder {
     root: PathBuf,
     index: Index,
-    /// Hash of the last content this app wrote to each note, so the watcher
-    /// can tell our own saves from edits made by other programs.
-    written: HashMap<String, u64>,
+    /// Hash of each note's content on disk as this app last read or wrote it:
+    /// the watcher tells our own saves from other programs' edits with it, and
+    /// a save refuses to overwrite a file that changed since.
+    known: HashMap<String, u64>,
     /// Earlier text of each note, kept outside the folder.
     history: History,
     /// The last note, file or folder moved to the Trash, so it can be put back.
     last_trashed: Option<Trashed>,
     /// Kept alive while the folder is open; dropping it stops the watching.
-    _watcher: Option<RecommendedWatcher>,
+    _watcher: Option<Box<dyn Any + Send>>,
 }
 
 /// What the frontend gets on opening a folder: its root and its tree.
@@ -57,10 +67,10 @@ struct Trashed {
 
 impl OpenFolder {
     /// Opens the folder at `root` (already canonical), with its history under `data_dir`.
-    pub fn new(root: PathBuf, data_dir: &Path, watcher: Option<RecommendedWatcher>) -> Self {
+    pub fn new(root: PathBuf, data_dir: &Path, watcher: Option<Box<dyn Any + Send>>) -> Self {
         let index = Index::build(&root);
         let history = History::new(data_dir, &root);
-        Self { root, index, written: HashMap::new(), history, last_trashed: None, _watcher: watcher }
+        Self { root, index, known: HashMap::new(), history, last_trashed: None, _watcher: watcher }
     }
 
     pub fn root(&self) -> &Path {
@@ -81,27 +91,60 @@ impl OpenFolder {
     }
 
     /// Returns the absolute path of folder-relative `rel`; see `folder::resolve`.
+    /// It must also stay inside the folder once symlinks are followed, checked
+    /// on its nearest part that exists (a new file's folder, say).
     pub fn resolve(&self, rel: &str) -> Result<PathBuf> {
-        folder::resolve(&self.root, rel)
+        let path = folder::resolve(&self.root, rel)?;
+        let existing = path.ancestors().find(|p| p.exists()).and_then(|p| p.canonicalize().ok());
+        match existing {
+            Some(real) if real.starts_with(&self.root) => Ok(path),
+            _ => Err(format!("{rel} leads outside the folder")),
+        }
     }
 
-    pub fn read_note(&self, path: &str) -> Result<String> {
-        fs::read_to_string(self.resolve(path)?).map_err(|e| format!("can't read {path}: {e}"))
+    /// Takes in a note's text just read from disk (see `read_note`), remembering
+    /// it for conflict checks, and returns it without a byte order mark.
+    pub fn note_read(&mut self, path: &str, raw: String) -> String {
+        self.known.insert(path.to_string(), hash(&raw));
+        match raw.strip_prefix(BOM) {
+            Some(text) => text.to_string(),
+            None => raw,
+        }
     }
 
-    /// Saves a note, first keeping what it held as a version.
-    pub fn write_note(&mut self, path: &str, content: String) -> Result<()> {
+    /// Reads a note under the lock; the command reads outside it (see `commands::notes`).
+    #[cfg(test)]
+    fn read_note(&mut self, path: &str) -> Result<String> {
+        let raw = fs::read_to_string(self.resolve(path)?).map_err(|e| format!("can't read {path}: {e}"))?;
+        Ok(self.note_read(path, raw))
+    }
+
+    /// Saves a note, first keeping what it held as a version. The file keeps
+    /// its line endings and byte order mark. Unless `force`, fails with
+    /// `CONFLICT` when the file changed on disk since this app last read or wrote it.
+    pub fn write_note(&mut self, path: &str, content: &str, force: bool) -> Result<()> {
         if !folder::is_note(path) {
             return Err(format!("not a note: {path}"));
         }
         let file = self.resolve(path)?;
-        if let Ok(old) = fs::read_to_string(&file)
-            && old != content
-            && let Err(e) = self.history.keep(path, &old, false)
+        let disk = fs::read_to_string(&file).ok();
+        if let (Some(disk), Some(&known)) = (&disk, self.known.get(path))
+            && hash(disk) != known
+            && !force
+        {
+            return Err(format!("{CONFLICT}{path} changed on disk"));
+        }
+        let raw = match &disk {
+            Some(disk) => same_format(disk, content),
+            None => content.to_string(),
+        };
+        if let Some(old) = &disk
+            && *old != raw
+            && let Err(e) = self.history.keep(path, old, false)
         {
             eprintln!("warning: can't keep a version of {path}: {e}");
         }
-        self.save_note(path, &file, content).map_err(|e| format!("can't save {path}: {e}"))
+        self.save_note(path, &file, &raw).map_err(|e| format!("can't save {path}: {e}"))
     }
 
     /// Creates a note titled after its file name and returns its path, `.md`
@@ -113,7 +156,7 @@ impl OpenFolder {
             return Err(format!("{path} already exists"));
         }
         let title = Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        self.save_note(&path, &file, format!("# {title}\n\n")).map_err(|e| format!("can't create {path}: {e}"))?;
+        self.save_note(&path, &file, &format!("# {title}\n\n")).map_err(|e| format!("can't create {path}: {e}"))?;
         Ok(path)
     }
 
@@ -142,13 +185,13 @@ impl OpenFolder {
     /// Keeps the note at `path` as it is on disk now, however recent the last
     /// version, so that restoring an older one can itself be undone.
     pub fn keep_version(&self, path: &str) -> Result<()> {
-        let text = self.read_note(path)?;
+        let text = fs::read_to_string(self.resolve(path)?).map_err(|e| format!("can't read {path}: {e}"))?;
         self.history.keep(path, &text, true).map_err(|e| format!("can't keep a version of {path}: {e}"))
     }
 
     /// Moves or renames a note, file or folder from `from` to `to`, then fixes
-    /// relative links the move would break: links to the moved files, and a
-    /// moved note's own links.
+    /// relative links the move would break: in the notes that link to the
+    /// moved files (found by their backlinks), and in the moved notes themselves.
     pub fn move_path(&mut self, from: &str, to: &str) -> Result<()> {
         let from_abs = self.resolve(from)?;
         let to_abs = self.resolve(to)?;
@@ -169,8 +212,7 @@ impl OpenFolder {
         }
 
         // Every file that moves, old path to new, and what existed before.
-        let notes: Vec<String> = self.index.list().into_iter().map(|n| n.path).collect();
-        let mut known: HashSet<String> = notes.iter().cloned().collect();
+        let mut known: HashSet<String> = self.index.list().into_iter().map(|n| n.path).collect();
         known.extend(self.index.assets().iter().cloned());
         let moved: HashMap<String, String> = known
             .iter()
@@ -182,36 +224,45 @@ impl OpenFolder {
                 }
             })
             .collect();
+        let moved_paths: HashSet<String> = moved.keys().cloned().collect();
+        let mut affected: Vec<String> = self.index.linking_to(&moved_paths);
+        affected.extend(moved.keys().filter(|p| folder::is_note(p)).cloned());
+        affected.sort();
+        affected.dedup();
 
         create_parent(&to_abs).map_err(|e| format!("can't create the folder for {to}: {e}"))?;
         fs::rename(&from_abs, &to_abs).map_err(|e| format!("can't move {from}: {e}"))?;
         if let Err(e) = self.history.rename(from, to) {
             eprintln!("warning: can't move the history of {from}: {e}");
         }
+        self.index.rename(from, to);
+        for (old, new) in &moved {
+            if let Some(h) = self.known.remove(old) {
+                self.known.insert(new.clone(), h);
+            }
+        }
 
         let lookup = |p: &str| moved.get(p).cloned();
         let exists = |p: &str| known.contains(p);
-        for old in &notes {
+        for old in &affected {
             let new = moved.get(old).unwrap_or(old);
             let file = self.root.join(new);
             let Ok(content) = fs::read_to_string(&file) else { continue };
-            if let Some(fixed) = relink::rewrite(&content, old, new, &lookup, &exists) {
-                self.written.insert(new.clone(), hash(&fixed));
-                folder::write_atomic(&file, &fixed).map_err(|e| format!("moved, but can't update links in {new}: {e}"))?;
+            let Some(fixed) = relink::rewrite(&content, old, new, &lookup, &exists) else { continue };
+            // A version from before the rewrite, so the note's own history can undo it.
+            if let Err(e) = self.history.keep(new, &content, true) {
+                eprintln!("warning: can't keep a version of {new}: {e}");
             }
+            self.save_note(new, &file, &fixed).map_err(|e| format!("moved, but can't update links in {new}: {e}"))?;
         }
-        self.reindex();
         Ok(())
     }
 
     /// Drops `path`, just moved to the Trash, from the index, and remembers
     /// where it went (when known) so the delete can be undone. Returns whether it can.
     pub fn forget_trashed(&mut self, path: &str, in_trash: Option<PathBuf>) -> bool {
-        if !self.index.remove_folder(path) {
-            self.index.remove(path);
-            self.index.remove_asset(path);
-            self.written.remove(path);
-        }
+        let mut change = FolderChange::default();
+        self.remove_path(path.to_string(), &mut change);
         self.last_trashed = in_trash.map(|in_trash| Trashed { path: path.to_string(), in_trash });
         self.last_trashed.is_some()
     }
@@ -231,7 +282,7 @@ impl OpenFolder {
         create_parent(&original).map_err(|e| format!("can't recreate the folder for {path}: {e}"))?;
         fs::rename(in_trash, &original).map_err(|e| format!("can't restore {path}: {e}"))?;
         self.last_trashed = None;
-        self.reindex();
+        self.apply_changes(std::slice::from_ref(&original));
         Ok(Some(path))
     }
 
@@ -267,7 +318,7 @@ impl OpenFolder {
         let rel = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
         let file = dir_abs.join(&name);
         let saved = if folder::is_note(&rel) {
-            self.save_note(&rel, &file, String::from_utf8_lossy(bytes).into_owned())
+            self.save_note(&rel, &file, &String::from_utf8_lossy(bytes))
         } else {
             fs::write(&file, bytes).map(|()| self.index.add_asset(&rel))
         };
@@ -281,6 +332,11 @@ impl OpenFolder {
     /// Returns the folder-relative path of an asset a note refers to; see `Index::resolve_asset`.
     pub fn resolve_asset(&self, target: &str, from: &str) -> Option<String> {
         self.index.resolve_asset(target, from)
+    }
+
+    /// Returns the folder-relative paths of every note, in path order.
+    pub fn note_paths(&self) -> Vec<String> {
+        self.index.list().into_iter().map(|n| n.path).collect()
     }
 
     /// Takes in changes to `paths` made on disk and returns those that didn't
@@ -303,16 +359,25 @@ impl OpenFolder {
         change
     }
 
-    /// Writes a note atomically, noting it as this app's own write, and indexes it.
-    fn save_note(&mut self, rel: &str, file: &Path, content: String) -> io::Result<()> {
-        self.written.insert(rel.to_string(), hash(&content));
-        folder::write_atomic(file, &content)?;
-        self.index.upsert(rel, content);
-        Ok(())
+    /// Reads the whole folder again and returns what changed since the index
+    /// was last right: for when the app comes back to the front, in case the
+    /// watcher missed something (sleep, a network drive, a sync tool).
+    pub fn reconcile(&mut self) -> FolderChange {
+        let fresh = Index::build(&self.root);
+        let (changed, removed, folders) = self.index.diff(&fresh);
+        for path in &removed {
+            self.known.remove(path);
+        }
+        self.index = fresh;
+        FolderChange { changed, removed, folders }
     }
 
-    fn reindex(&mut self) {
-        self.index = Index::build(&self.root);
+    /// Writes a note atomically, noting it as this app's own write, and indexes it.
+    fn save_note(&mut self, rel: &str, file: &Path, content: &str) -> io::Result<()> {
+        folder::write_atomic(file, content)?;
+        self.known.insert(rel.to_string(), hash(content));
+        self.index.upsert(rel, content);
+        Ok(())
     }
 
     /// Indexes a folder that appeared. One moved in whole (restored from the
@@ -329,7 +394,7 @@ impl OpenFolder {
             if !folder::is_note(&inner) {
                 self.index.add_asset(&inner);
             } else if let Ok(content) = fs::read_to_string(path.join(&file)) {
-                self.index.upsert(&inner, content);
+                self.index.upsert(&inner, &content);
                 change.changed.push(inner);
             }
         }
@@ -343,9 +408,9 @@ impl OpenFolder {
             return;
         }
         let Ok(content) = fs::read_to_string(path) else { return };
-        let ours = self.written.get(&rel) == Some(&hash(&content));
+        let ours = self.known.get(&rel) == Some(&hash(&content));
         let known = self.index.contains(&rel);
-        self.index.upsert(&rel, content);
+        self.index.upsert(&rel, &content);
         if !ours || !known {
             change.changed.push(rel);
         }
@@ -353,10 +418,12 @@ impl OpenFolder {
 
     fn remove_path(&mut self, rel: String, change: &mut FolderChange) {
         if self.index.remove_folder(&rel) {
+            let prefix = format!("{rel}/");
+            self.known.retain(|path, _| !path.starts_with(&prefix));
             change.folders = true;
         } else if folder::is_note(&rel) && self.index.contains(&rel) {
             self.index.remove(&rel);
-            self.written.remove(&rel);
+            self.known.remove(&rel);
             change.removed.push(rel);
         } else {
             self.index.remove_asset(&rel);
@@ -369,6 +436,16 @@ impl FolderChange {
     pub fn is_empty(&self) -> bool {
         self.changed.is_empty() && self.removed.is_empty() && !self.folders
     }
+}
+
+/// Returns `content` (from the editor: `\n` line endings, no byte order mark)
+/// with the line endings and byte order mark of `disk`, the file it replaces.
+fn same_format(disk: &str, content: &str) -> String {
+    let mut out = if disk.contains("\r\n") { content.replace("\r\n", "\n").replace('\n', "\r\n") } else { content.to_string() };
+    if disk.starts_with(BOM) && !out.starts_with(BOM) {
+        out.insert(0, BOM);
+    }
+    out
 }
 
 /// Creates the folder `path` goes in, if missing.
@@ -403,15 +480,17 @@ mod tests {
         for (path, content) in files {
             folder::write_atomic(&root.join(path), content).unwrap();
         }
-        (OpenFolder::new(root, &base.join("data"), None), base)
+        (OpenFolder::new(root.canonicalize().unwrap(), &base.join("data"), None), base)
     }
 
     #[test]
-    fn moving_a_note_fixes_links_to_it() {
-        let (mut f, base) = open("move", &[("index.md", "[P](p.md)\n"), ("p.md", "# P\n")]);
+    fn moving_a_note_fixes_links_to_it_and_its_own() {
+        let (mut f, base) = open("move", &[("index.md", "[P](p.md)\n"), ("p.md", "# P\n[i](index.md)\n"), ("other.md", "x")]);
         f.move_path("p.md", "life/p.md").unwrap();
         assert_eq!(f.read_note("index.md").unwrap(), "[P](life/p.md)\n");
+        assert_eq!(f.read_note("life/p.md").unwrap(), "# P\n[i](../index.md)\n");
         assert_eq!(f.tree().folders, ["life"]);
+        assert_eq!(f.note_paths(), ["index.md", "life/p.md", "other.md"]);
         assert!(f.move_path("life", "life/inner").is_err());
         fs::remove_dir_all(base).unwrap();
     }
@@ -420,10 +499,54 @@ mod tests {
     fn own_saves_are_not_reported_as_outside_changes() {
         let (mut f, base) = open("watch", &[("a.md", "one")]);
         let file = f.resolve("a.md").unwrap();
-        f.write_note("a.md", "two".into()).unwrap();
+        f.write_note("a.md", "two", false).unwrap();
         assert!(f.apply_changes(std::slice::from_ref(&file)).is_empty());
         fs::write(&file, "three").unwrap();
         assert_eq!(f.apply_changes(&[file]).changed, ["a.md"]);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_save_over_an_outside_edit_is_a_conflict_unless_forced() {
+        let (mut f, base) = open("conflict", &[("a.md", "one")]);
+        assert_eq!(f.read_note("a.md").unwrap(), "one");
+        fs::write(f.resolve("a.md").unwrap(), "theirs").unwrap();
+        assert!(f.write_note("a.md", "mine", false).unwrap_err().starts_with(CONFLICT));
+        f.write_note("a.md", "mine", true).unwrap();
+        assert_eq!(f.read_note("a.md").unwrap(), "mine");
+        f.write_note("a.md", "mine again", false).unwrap();
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn saves_keep_line_endings_and_byte_order_mark() {
+        let (mut f, base) = open("format", &[("a.md", "\u{feff}one\r\ntwo\r\n")]);
+        assert_eq!(f.read_note("a.md").unwrap(), "one\r\ntwo\r\n");
+        f.write_note("a.md", "one\ntwo\nthree\n", false).unwrap();
+        assert_eq!(fs::read_to_string(f.resolve("a.md").unwrap()).unwrap(), "\u{feff}one\r\ntwo\r\nthree\r\n");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn reconcile_finds_what_the_watcher_missed() {
+        let (mut f, base) = open("reconcile", &[("a.md", "one"), ("b.md", "two")]);
+        fs::write(f.resolve("a.md").unwrap(), "one!").unwrap();
+        fs::remove_file(f.resolve("b.md").unwrap()).unwrap();
+        let change = f.reconcile();
+        assert_eq!((change.changed, change.removed), (vec!["a.md".to_string()], vec!["b.md".to_string()]));
+        assert!(f.reconcile().is_empty());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn undoing_a_delete_indexes_what_came_back() {
+        let (mut f, base) = open("undo", &[("d/a.md", "# A")]);
+        let trash = base.join("trash");
+        fs::rename(f.resolve("d").unwrap(), &trash).unwrap();
+        assert!(f.forget_trashed("d", Some(trash)));
+        assert!(f.note_paths().is_empty());
+        assert_eq!(f.undo_delete().unwrap().as_deref(), Some("d"));
+        assert_eq!(f.note_paths(), ["d/a.md"]);
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -433,6 +556,19 @@ mod tests {
         assert_eq!(f.save_file("", "doc.pdf", b"x").unwrap(), "doc-2.pdf");
         assert_eq!(f.save_file("sub", "n.md", b"# N").unwrap(), "sub/n.md");
         assert_eq!(f.titles()["sub/n.md"], "N");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_out_of_the_folder_are_refused() {
+        let (f, base) = open("symlink", &[("a.md", "")]);
+        fs::create_dir_all(base.join("outside/sub")).unwrap();
+        std::os::unix::fs::symlink(base.join("outside"), f.root().join("out")).unwrap();
+        assert!(f.resolve("out/sub").is_err());
+        assert!(f.resolve("out/new.md").is_err());
+        assert!(f.resolve("new/deeper.md").is_ok());
+        assert!(f.resolve("a.md").is_ok());
         fs::remove_dir_all(base).unwrap();
     }
 }

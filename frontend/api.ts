@@ -34,6 +34,9 @@ export interface FolderInfo extends Tree {
   root: string;
 }
 
+/** How a save's error starts when the file changed on disk since the app read it. */
+export const CONFLICT = "conflict: ";
+
 export interface FolderChange {
   changed: string[];
   removed: string[];
@@ -45,9 +48,12 @@ export const api = {
   openFolder: (path?: string) => invoke<FolderInfo>("open_folder", { path: path ?? null }),
   pickFolder: () => invoke<string | null>("pick_folder"),
   listTree: () => invoke<Tree>("list_tree"),
+  /** Reads the folder again for changes the watcher missed. */
+  reconcile: () => invoke<FolderChange>("reconcile"),
   createFolder: (path: string) => invoke<void>("create_folder", { path }),
   readNote: (path: string) => invoke<string>("read_note", { path }),
-  writeNote: (path: string, content: string) => invoke<void>("write_note", { path, content }),
+  /** Saves a note; rejects with an error starting with `CONFLICT` if it changed on disk since read, unless `force`. */
+  writeNote: (path: string, content: string, force = false) => invoke<void>("write_note", { path, content, force }),
   createNote: (path: string) => invoke<string>("create_note", { path }),
   /** Moves a note (with `.md`) or folder to the Trash after a native confirm; false if cancelled. */
   /** "trashed" when the item went to a Trash that can't say where, so it can't be put back. */

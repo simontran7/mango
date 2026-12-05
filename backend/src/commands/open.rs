@@ -7,7 +7,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::index::Tree;
-use crate::open_folder::FolderInfo;
+use crate::open_folder::{FolderChange, FolderInfo};
 use crate::state::{legacy_app_dir, AppState, Result};
 use crate::watch;
 
@@ -31,9 +31,19 @@ pub fn open_folder(app: AppHandle, state: State<AppState>, path: Option<String>)
         let _ = fs::write(file, &info.root);
     }
     // Dropped only once the lock is released: its watcher thread may be waiting on it.
-    let old = state.replace(open)?;
-    drop(old);
+    if let Some(old) = state.replace(open)? {
+        if old.root() != Path::new(&info.root) {
+            watch::close(&app, &old);
+        }
+        drop(old);
+    }
     Ok(info)
+}
+
+/// Reads the folder again and returns what changed that the watcher missed.
+#[tauri::command]
+pub fn reconcile(state: State<AppState>) -> Result<FolderChange> {
+    state.with_open(|f| Ok(f.reconcile()))
 }
 
 #[tauri::command]

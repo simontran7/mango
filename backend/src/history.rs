@@ -27,8 +27,14 @@ use crate::state::{hash, legacy_app_dir};
 
 /// The least time between two versions of one note kept by ordinary saves.
 const MIN_INTERVAL: Duration = Duration::from_secs(10 * 60);
-/// The most versions kept per note; older ones are removed.
-const MAX_VERSIONS: usize = 30;
+/// The newest versions of a note, all kept; older ones thin out (see `retained`).
+const RECENT_VERSIONS: usize = 20;
+/// How long older versions keep one a day; past that, one a week.
+const DAILY_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// The most versions kept per note, however they thin out.
+const MAX_VERSIONS: usize = 60;
+/// Notes larger than this aren't versioned, so one huge note can't fill the disk.
+const MAX_TEXT_BYTES: usize = 1 << 20;
 const LOG_EXTENSION: &str = ".jsonl";
 
 /// The version history of one open folder.
@@ -93,8 +99,11 @@ impl History {
     }
 
     /// Keeps `text` as a version of the note at `path`, unless it matches the
-    /// newest version or, when not `forced`, that one is too recent.
+    /// newest version, is too large or, when not `forced`, the newest is too recent.
     pub fn keep(&self, path: &str, text: &str, forced: bool) -> io::Result<()> {
+        if MAX_TEXT_BYTES < text.len() {
+            return Ok(());
+        }
         let now = now_millis();
         let hash = sha256_hex(text);
         let entries = self.entries(path);
@@ -110,8 +119,8 @@ impl History {
         }
         self.write_object(&hash, text)?;
         self.append_entry(path, &LogEntry { saved_at: now, hash })?;
-        if MAX_VERSIONS < entries.len() + 1 {
-            self.prune(path)?;
+        if RECENT_VERSIONS < entries.len() + 1 {
+            self.prune(path, now)?;
         }
         Ok(())
     }
@@ -178,11 +187,14 @@ impl History {
         log.sync_data()
     }
 
-    /// Rewrites the note's log with only its newest `MAX_VERSIONS` entries.
-    fn prune(&self, path: &str) -> io::Result<()> {
+    /// Rewrites the note's log with only the entries `retained` keeps.
+    fn prune(&self, path: &str, now: u64) -> io::Result<()> {
         let entries = self.entries(path);
-        let excess = entries.len().saturating_sub(MAX_VERSIONS);
-        let log: String = entries[excess..]
+        let kept = retained(&entries, now);
+        if kept.len() == entries.len() {
+            return Ok(());
+        }
+        let log: String = kept
             .iter()
             .map(|entry| serde_json::to_string(entry).map(|line| line + "\n"))
             .collect::<serde_json::Result<_>>()
@@ -208,6 +220,29 @@ impl History {
         }
         Ok(())
     }
+}
+
+/// Returns the entries of a log (oldest first) worth keeping: the newest
+/// `RECENT_VERSIONS`, then the newest of each day for `DAILY_FOR`, then the
+/// newest of each week, at most `MAX_VERSIONS` in all.
+fn retained(entries: &[LogEntry], now: u64) -> Vec<LogEntry> {
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+    let daily_for = DAILY_FOR.as_millis() as u64;
+    let mut kept = Vec::new();
+    let mut last_bucket = None;
+    for (rank, entry) in entries.iter().rev().enumerate() {
+        let age = now.saturating_sub(entry.saved_at);
+        let bucket = if age < daily_for { (0, entry.saved_at / DAY_MS) } else { (1, entry.saved_at / (7 * DAY_MS)) };
+        if rank < RECENT_VERSIONS {
+            kept.push(entry.clone());
+        } else if last_bucket != Some(bucket) {
+            kept.push(entry.clone());
+            last_bucket = Some(bucket);
+        }
+    }
+    kept.truncate(MAX_VERSIONS);
+    kept.reverse();
+    kept
 }
 
 /// Returns the well-formed entries of a log, skipping torn or corrupt lines.
@@ -376,17 +411,41 @@ mod tests {
     #[test]
     fn prunes_old_versions_and_their_objects() {
         let (history, data_dir) = history("prunes");
-        for i in 0..MAX_VERSIONS + 3 {
+        for i in 0..RECENT_VERSIONS + 3 {
             pause();
             history.keep("a.md", &i.to_string(), true).unwrap();
         }
+        // All from one day: the recent ones, and the newest of the rest.
         let versions = history.versions("a.md");
-        assert_eq!(versions.len(), MAX_VERSIONS);
-        assert_eq!(history.version("a.md", versions[0].saved_at).unwrap(), (MAX_VERSIONS + 2).to_string());
+        assert_eq!(versions.len(), RECENT_VERSIONS + 1);
+        assert_eq!(history.version("a.md", versions[0].saved_at).unwrap(), (RECENT_VERSIONS + 2).to_string());
 
         // Reopening removes the objects of pruned versions.
         let reopened = History::new(&data_dir, Path::new("/notes"));
-        assert_eq!(files_under(&reopened.objects_dir).unwrap().len(), MAX_VERSIONS);
+        assert_eq!(files_under(&reopened.objects_dir).unwrap().len(), RECENT_VERSIONS + 1);
         fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[test]
+    fn older_versions_thin_to_one_a_day_then_one_a_week() {
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let now = 400 * DAY;
+        let entry = |saved_at| LogEntry { saved_at, hash: "0".repeat(64) };
+        // Four a day for 100 days, oldest first.
+        let entries: Vec<LogEntry> = (0..400).map(|i| entry(now - (400 - i) * DAY / 4)).collect();
+        let kept = retained(&entries, now);
+        assert_eq!(kept.last(), entries.last());
+        assert!(kept.len() <= MAX_VERSIONS);
+        let older = &kept[..kept.len() - RECENT_VERSIONS];
+        let days: HashSet<u64> = older.iter().filter(|e| now - e.saved_at < 30 * DAY).map(|e| e.saved_at / DAY).collect();
+        assert_eq!(days.len(), older.iter().filter(|e| now - e.saved_at < 30 * DAY).count());
+    }
+
+    #[test]
+    fn skips_huge_notes() {
+        let (history, data_dir) = history("huge");
+        history.keep("a.md", &"x".repeat(MAX_TEXT_BYTES + 1), true).unwrap();
+        assert!(history.versions("a.md").is_empty());
+        let _ = fs::remove_dir_all(data_dir);
     }
 }

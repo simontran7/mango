@@ -50,8 +50,12 @@ export interface ToastAction {
   run: () => void;
 }
 
-/** Shows `text` briefly in a toast at the bottom of the window; "" hides it. */
-export function setStatus(text: string, kind: StatusKind = "info", action?: ToastAction): void {
+/**
+ * Shows `text` in a toast at the bottom of the window, briefly unless
+ * `sticky`, with buttons for `actions`; "" hides it.
+ */
+export function setStatus(text: string, kind: StatusKind = "info", actions: ToastAction | ToastAction[] = [], sticky = false): void {
+  const buttons = Array.isArray(actions) ? actions : [actions];
   const toast = $("toast");
   window.clearTimeout(toastTimer);
   if (!text) {
@@ -64,7 +68,7 @@ export function setStatus(text: string, kind: StatusKind = "info", action?: Toas
   const label = document.createElement("span");
   label.textContent = text;
   toast.replaceChildren(icon, label);
-  if (action) {
+  for (const action of buttons) {
     const button = document.createElement("button");
     button.className = "toast-action";
     button.textContent = action.label;
@@ -76,8 +80,8 @@ export function setStatus(text: string, kind: StatusKind = "info", action?: Toas
   }
   toast.dataset.kind = kind;
   toast.classList.add("visible");
-  // Leave time to reach for the button.
-  toastTimer = window.setTimeout(() => toast.classList.remove("visible"), action ? TOAST_MS * 2 : TOAST_MS);
+  // Leave time to reach for a button.
+  if (!sticky) toastTimer = window.setTimeout(() => toast.classList.remove("visible"), buttons.length ? TOAST_MS * 2 : TOAST_MS);
 }
 
 /** Marks the open note as having unsaved edits (a dot after its name). */

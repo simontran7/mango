@@ -1,8 +1,8 @@
-//! In-memory index of a folder: note titles, folders, and the asset files
-//! notes can embed. Images resolve against it without
-//! touching disk.
+//! In-memory index of a folder: each note's title, content hash and links,
+//! its folders, and the asset files notes can embed. Images resolve and
+//! backlinks are found against it without touching disk.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -10,10 +10,15 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Serialize;
 
-use crate::folder;
+use crate::state::hash;
+use crate::{folder, relink};
 
 struct Note {
     title: String,
+    /// Hash of the content as read, to tell when a file changed.
+    hash: u64,
+    /// Folder-relative paths its links and images point to.
+    links: Box<[String]>,
 }
 
 #[derive(Serialize, Clone)]
@@ -108,7 +113,7 @@ impl Index {
         }
         for rel in notes {
             if let Ok(content) = fs::read_to_string(root.join(&rel)) {
-                index.upsert(&rel, content);
+                index.upsert(&rel, &content);
             }
         }
         index.set_assets(assets);
@@ -162,11 +167,55 @@ impl Index {
         Tree { notes: self.list(), folders: self.folders.iter().cloned().collect(), assets: self.assets.clone() }
     }
 
-    pub fn upsert(&mut self, path: &str, content: String) {
+    pub fn upsert(&mut self, path: &str, content: &str) {
         if let Some((parent, _)) = path.rsplit_once('/') {
             self.add_folder(parent);
         }
-        self.notes.insert(path.to_string(), Note { title: title(path, &content) });
+        let note = Note { title: title(path, content), hash: hash(content), links: relink::targets(content, path).into() };
+        self.notes.insert(path.to_string(), note);
+    }
+
+    /// Returns the notes with a link or image pointing at any of `targets`.
+    pub fn linking_to(&self, targets: &HashSet<String>) -> Vec<String> {
+        self.notes
+            .iter()
+            .filter(|(_, note)| note.links.iter().any(|link| targets.contains(link)))
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
+    /// Moves every entry at `from` or under it to `to`.
+    pub fn rename(&mut self, from: &str, to: &str) {
+        let prefix = format!("{from}/");
+        let shift = |p: &str| (p == from || p.starts_with(&prefix)).then(|| format!("{to}{}", &p[from.len()..]));
+        let notes: Vec<String> = self.notes.keys().filter(|p| shift(p).is_some()).cloned().collect();
+        for old in notes {
+            let note = self.notes.remove(&old).expect("listed above");
+            self.notes.insert(shift(&old).expect("listed above"), note);
+        }
+        let folders: Vec<String> = self.folders.iter().filter(|p| shift(p).is_some()).cloned().collect();
+        for old in folders {
+            self.folders.remove(&old);
+            self.folders.insert(shift(&old).expect("listed above"));
+        }
+        let assets = std::mem::take(&mut self.assets);
+        self.set_assets(assets.into_iter().map(|a| shift(&a).unwrap_or(a)).collect());
+        if let Some((parent, _)) = to.rsplit_once('/') {
+            self.add_folder(parent);
+        }
+    }
+
+    /// Returns how `newer` differs from this index: notes changed or added,
+    /// notes removed, and whether folders or assets changed.
+    pub fn diff(&self, newer: &Index) -> (Vec<String>, Vec<String>, bool) {
+        let changed = newer
+            .notes
+            .iter()
+            .filter(|(path, note)| self.notes.get(*path).is_none_or(|old| old.hash != note.hash))
+            .map(|(path, _)| path.clone())
+            .collect();
+        let removed = self.notes.keys().filter(|path| !newer.notes.contains_key(*path)).cloned().collect();
+        (changed, removed, self.folders != newer.folders || self.assets != newer.assets)
     }
 
     pub fn remove(&mut self, path: &str) {
@@ -209,7 +258,7 @@ mod tests {
     fn index(notes: &[(&str, &str)]) -> Index {
         let mut index = Index::default();
         for (path, content) in notes {
-            index.upsert(path, content.to_string());
+            index.upsert(path, content);
         }
         index
     }
@@ -230,6 +279,25 @@ mod tests {
         assert!(!idx.remove_folder("a"));
         assert_eq!(idx.tree().folders, ["x", "x/y"]);
         assert!(idx.list().is_empty());
+    }
+
+    #[test]
+    fn renames_rekey_entries_and_backlinks_are_found() {
+        let mut idx = index(&[("a/b.md", "[c](../c.md)"), ("c.md", ""), ("d.md", "[b](a/b.md)")]);
+        idx.set_assets(vec!["a/i.png".into()]);
+        let linking = idx.linking_to(&HashSet::from(["a/b.md".to_string()]));
+        assert_eq!(linking, ["d.md"]);
+        idx.rename("a", "x/a");
+        assert!(idx.contains("x/a/b.md") && !idx.contains("a/b.md"));
+        assert_eq!(idx.assets(), ["x/a/i.png"]);
+        assert_eq!(idx.tree().folders, ["x", "x/a"]);
+    }
+
+    #[test]
+    fn diff_finds_changed_removed_and_structure() {
+        let old = index(&[("a.md", "one"), ("b.md", "two")]);
+        let new = index(&[("a.md", "one!"), ("c.md", "")]);
+        assert_eq!(old.diff(&new), (vec!["a.md".to_string(), "c.md".to_string()], vec!["b.md".to_string()], false));
     }
 
     #[test]
