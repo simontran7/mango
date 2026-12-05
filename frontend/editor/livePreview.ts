@@ -605,6 +605,16 @@ const inlineLayer = ViewPlugin.fromClass(
 /** Above this size, parsing the whole document ahead would cost more than it gives. */
 const PARSE_AHEAD_LIMIT = 500_000;
 
+/** Runs `work` when the page is idle; WebKit (the macOS webview) has no requestIdleCallback, so a short timer there. */
+const whenIdle = (work: () => void): (() => void) => {
+  if (typeof requestIdleCallback === "function") {
+    const id = requestIdleCallback(work, { timeout: 2000 });
+    return () => cancelIdleCallback(id);
+  }
+  const id = setTimeout(work, 50);
+  return () => clearTimeout(id);
+};
+
 /**
  * Parses the rest of the document in idle time, a few milliseconds at a time,
  * so tables and toggles far below the viewport draw (and have their height)
@@ -612,7 +622,7 @@ const PARSE_AHEAD_LIMIT = 500_000;
  */
 const parseAhead = ViewPlugin.fromClass(
   class {
-    private idle = 0;
+    private cancel: (() => void) | null = null;
     constructor(private readonly view: EditorView) {
       this.schedule();
     }
@@ -620,11 +630,11 @@ const parseAhead = ViewPlugin.fromClass(
       if (update.docChanged) this.schedule();
     }
     schedule() {
-      if (this.idle || PARSE_AHEAD_LIMIT < this.view.state.doc.length) return;
-      this.idle = requestIdleCallback(() => this.work(), { timeout: 2000 });
+      if (this.cancel || PARSE_AHEAD_LIMIT < this.view.state.doc.length) return;
+      this.cancel = whenIdle(() => this.work());
     }
     work() {
-      this.idle = 0;
+      this.cancel = null;
       const state = this.view.state;
       if (ensureSyntaxTree(state, state.doc.length, 5)) {
         // Takes in the finished tree (see LanguageState.apply).
@@ -634,7 +644,7 @@ const parseAhead = ViewPlugin.fromClass(
       }
     }
     destroy() {
-      if (this.idle) cancelIdleCallback(this.idle);
+      this.cancel?.();
     }
   },
 );
