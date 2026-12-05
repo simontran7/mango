@@ -1,10 +1,16 @@
-// Obsidian-style live preview. The document stays plain markdown; this
-// field only decorates it. One rule drives everything: a construct shows
-// rendered unless the selection touches it, and then it shows its source.
+// Obsidian-style live preview. The document stays plain markdown; this only
+// decorates it. One rule drives everything: a construct shows rendered unless
+// the selection touches it, and then it shows its source.
+//
+// Decorations come in two layers. Block widgets (tables, math, diagrams,
+// figures) and toggles change line heights and can span line breaks, so a
+// state field draws them over the whole document; its walk skips paragraph
+// text, so it stays cheap. Everything else (hidden marks, links, bullets,
+// line styles) is drawn by a view plugin over the viewport alone.
 
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { type EditorState, type Range, type SelectionRange, StateField } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
+import { type EditorState, type Extension, type Range, type SelectionRange, StateEffect, StateField, type Transaction } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import {
   BulletWidget,
@@ -67,10 +73,38 @@ function listGuides(level: number): string[] {
   ];
 }
 
-function build(state: EditorState): DecorationSet {
+/** A span of the document. */
+interface Span {
+  from: number;
+  to: number;
+}
+
+/** What one walk of the syntax tree draws. */
+interface Drawn {
+  /** Line styles and marks (inline layer). */
+  marks: Range<Decoration>[];
+  /** Hidden marks and inline widgets (inline layer). */
+  inlineReplaces: Range<Decoration>[];
+  /** Block widgets, and everything toggles draw (block layer). */
+  blocks: Range<Decoration>[];
+  /** Closed toggles' bodies, where nothing else draws. */
+  collapsed: Span[];
+  /** Block constructs whose drawing depends on the selection. */
+  spans: Span[];
+}
+
+/** Paragraphs only matter to the block layer when they hold a figure or a PDF. */
+const BLOCK_IN_PARAGRAPH = /<img\b|\.pdf\b/i;
+
+/**
+ * Walks the syntax tree over `region` and returns what the `layer` draws;
+ * the other layer's decorations are left out.
+ */
+function walk(state: EditorState, layer: "block" | "inline", region: Span): Drawn {
   const doc = state.doc;
-  const tree = ensureSyntaxTree(state, doc.length, 100) ?? syntaxTree(state);
+  const tree = syntaxTree(state);
   const ranges = state.selection.ranges;
+  const blockLayer = layer === "block";
 
   const marks: Range<Decoration>[] = [];
   /** The callout being walked, so block widgets inside it keep its box styling. */
@@ -78,7 +112,10 @@ function build(state: EditorState): DecorationSet {
   const inlineReplaces: Range<Decoration>[] = [];
   const blocks: Range<Decoration>[] = [];
   /** Closed `<details>` blocks; everything else drawn inside them is dropped. */
-  const collapsed: { from: number; to: number }[] = [];
+  const collapsed: Span[] = [];
+  const spans: Span[] = [];
+  /** Notes a block construct the selection can change the drawing of. */
+  const span = (from: number, to: number) => spans.push({ from: lineStart(from), to: lineEnd(to) });
   const opened = state.field(openDetails, false) ?? new Set<number>();
 
   const reading = state.facet(readingFacet);
@@ -112,12 +149,12 @@ function build(state: EditorState): DecorationSet {
     if (!box || from > box.to) return "";
     return lineEnd(to) === lineEnd(box.to) ? `${box.cls} cm-box-last` : box.cls;
   };
-  const lineClass = (from: number, to: number, cls: string | ((n: number, first: number, last: number) => string)) => {
+  const lineClass = (from: number, to: number, cls: string | ((n: number, first: number, last: number) => string), into = marks) => {
     const first = doc.lineAt(from).number;
     const last = doc.lineAt(to).number;
     for (let n = first; n <= last; n++) {
       const name = typeof cls === "string" ? cls : cls(n, first, last);
-      if (name) marks.push(Decoration.line({ class: name }).range(doc.line(n).from));
+      if (name) into.push(Decoration.line({ class: name }).range(doc.line(n).from));
     }
   };
   /** Hides child marks (and one following space, for prefixes like `# `). */
@@ -152,15 +189,15 @@ function build(state: EditorState): DecorationSet {
     // line break included, so the toggle's first position is drawn where the
     // chevron is (a selection over the whole toggle starts there, not on a
     // hidden line with no place on screen).
-    const tagFrom = open.from;
-    replace(tagFrom, title.from, Decoration.replace({ widget: new ToggleWidget(isOpen) }));
-    hide(title.to, line.to);
+    span(open.from, endLine?.to ?? doc.length);
+    blocks.push(Decoration.replace({ widget: new ToggleWidget(isOpen) }).range(open.from, title.from));
+    if (title.to < line.to) blocks.push(hidden.range(title.to, line.to));
     // The visual line starts at `<details>`, so its line decoration goes there.
-    lineClass(open.from, open.from, "cm-summary-line");
+    lineClass(open.from, open.from, "cm-summary-line", blocks);
 
     if (!endLine) return;
     if (isOpen) {
-      if (bodyFirst <= bodyLast) lineClass(doc.line(bodyFirst).from, doc.line(bodyLast).from, "cm-details-body");
+      if (bodyFirst <= bodyLast) lineClass(doc.line(bodyFirst).from, doc.line(bodyLast).from, "cm-details-body", blocks);
       block(endLine.from, endLine.to, hiddenLines);
     } else {
       const hideFrom = doc.line(bodyFirst).from;
@@ -170,8 +207,11 @@ function build(state: EditorState): DecorationSet {
   };
 
   tree.iterate({
+    from: region.from,
+    to: region.to,
     enter(ref) {
       const { name, from, to } = ref;
+      if (blockLayer && (name === "Paragraph" ? !BLOCK_IN_PARAGRAPH.test(text(from, to)) : /^(ATX|Setext)Heading/.test(name))) return false;
       const node = ref.node;
       const heading = /^ATXHeading(\d)$/.exec(name);
       if (heading) {
@@ -231,6 +271,7 @@ function build(state: EditorState): DecorationSet {
             // A PDF on its own line embeds as a viewer; anywhere else it stays source.
             const line = doc.lineAt(from);
             const alone = text(line.from, line.to).trim() === text(from, to);
+            span(from, to);
             if (alone && !touchesLines(from, to)) {
               block(from, to, Decoration.replace({ widget: new PdfEmbedWidget(target), block: true }));
             }
@@ -252,6 +293,7 @@ function build(state: EditorState): DecorationSet {
           const mathMarks = node.getChildren("MathMark");
           const open = mathMarks[0];
           const close = mathMarks.length > 1 ? mathMarks[mathMarks.length - 1] : null;
+          span(from, to);
           if (touchesLines(from, to) || !close) {
             lineClass(from, to, "cm-math-source-block");
           } else {
@@ -268,6 +310,7 @@ function build(state: EditorState): DecorationSet {
           const fences = node.getChildren("CodeMark");
           const closed = fences.length > 1;
           const editing = touchesLines(from, to);
+          if (lang === "mermaid") span(from, to);
           if (lang === "mermaid" && code && closed && !editing) {
             const source = text(code.from, code.to).replace(/^\s*>\s?/gm, "");
             block(from, to, Decoration.replace({ widget: new MermaidWidget(source, boxClass(from, to)), block: true }));
@@ -300,6 +343,7 @@ function build(state: EditorState): DecorationSet {
           const editable = !reading && !/^\s*>/.test(source);
           const inside = (pos: number) => pos > lineStart(from) && pos < lineEnd(to);
           const showSource = editable ? ranges.some((r) => inside(r.anchor) || inside(r.head)) : touchesLines(from, to);
+          span(from, to);
           if (!showSource) {
             block(from, to, Decoration.replace({ widget: new TableWidget(source, boxClass(from, to), editable), block: true }));
             return false;
@@ -392,13 +436,14 @@ function build(state: EditorState): DecorationSet {
         case "HTMLBlock": {
           const html = text(from, to);
           if (/^\s*<details\b/i.test(html)) {
-            details(from);
+            if (blockLayer) details(from);
             return false;
           }
           // Summary and closing lines are drawn by the <details> line above.
           // A summary on its own line is a DetailsSummary; its title's inline
           // marks (bold, links) are drawn by the cases for them.
           if (/^\s*(<summary>|<\/details>)/i.test(html)) return false;
+          if (IMG_TAG.test(html)) span(from, to);
           if (touchesLines(from, to)) return false;
           if (IMG_TAG.test(html)) {
             const alt = htmlAttr(html, "alt");
@@ -422,6 +467,7 @@ function build(state: EditorState): DecorationSet {
           const parent = node.parent;
           const alone = parent?.name === "Paragraph" && text(parent.from, parent.to).trim() === html.trim();
           const alt = htmlAttr(html, "alt");
+          if (alone) span(from, to);
           if (alone && !touchesLines(from, to)) {
             // An image on its own line is a figure, captioned with its alt text.
             block(from, to, Decoration.replace({ widget: new ImageWidget(htmlAttr(html, "src"), alt, alt, htmlAttr(html, "width")), block: true }));
@@ -447,24 +493,150 @@ function build(state: EditorState): DecorationSet {
     },
   });
 
-  // Inline replacements inside a block that's drawn as a widget would overlap it.
-  const covered = (r: Range<Decoration>) => blocks.some((b) => r.from >= b.from && r.to <= b.to);
-  // Nothing inside a closed toggle draws, except the toggle itself.
-  const inClosed = (r: Range<Decoration>) => collapsed.some((c) => r.from >= c.from && r.to <= c.to && !(r.from === c.from && r.to === c.to));
-  return Decoration.set(
-    [...marks, ...blocks, ...inlineReplaces.filter((r) => !covered(r))].filter((r) => !inClosed(r)),
-    true,
-  );
+  return { marks, inlineReplaces, blocks, collapsed, spans };
 }
 
-export const livePreview = StateField.define<DecorationSet>({
-  create: build,
-  update(decorations, tr) {
+/** Holds reveals still while a mouse button is down, so text doesn't shift under a drag. */
+const setDragging = StateEffect.define<boolean>();
+
+/** The block layer: its decorations, and what the inline layer must not draw over. */
+class BlockLayer {
+  constructor(
+    readonly decorations: DecorationSet,
+    /** Block widgets and closed toggle bodies. */
+    readonly covered: readonly Span[],
+    readonly collapsed: readonly Span[],
+    /** Block constructs whose drawing depends on the selection. */
+    readonly spans: readonly Span[],
+    readonly dragging: boolean,
+  ) {}
+
+  static build(state: EditorState, dragging = false): BlockLayer {
+    const { blocks, collapsed, spans } = walk(state, "block", { from: 0, to: state.doc.length });
+    const inClosed = (r: Range<Decoration>) => collapsed.some((c) => r.from >= c.from && r.to <= c.to && !(r.from === c.from && r.to === c.to));
+    const kept = blocks.filter((r) => !inClosed(r));
+    const covered = kept.filter((r) => r.value.spec.block).map(({ from, to }) => ({ from, to }));
+    return new BlockLayer(Decoration.set(kept, true), covered, collapsed, spans, dragging);
+  }
+
+  update(tr: Transaction): BlockLayer {
+    const drag = tr.effects.find((e) => e.is(setDragging))?.value;
+    const dragging = drag ?? this.dragging;
     const reparsed = syntaxTree(tr.state) !== syntaxTree(tr.startState);
-    if (tr.docChanged || tr.selection || reparsed || tr.reconfigured || tr.effects.some((e) => e.is(toggleDetails) || e.is(filesChanged))) {
-      return build(tr.state);
+    if (tr.docChanged || reparsed || tr.reconfigured || (drag === false && this.dragging) || tr.effects.some((e) => e.is(toggleDetails) || e.is(filesChanged))) {
+      return BlockLayer.build(tr.state, dragging);
     }
-    return decorations;
+    // A selection that moves without touching a table, math, a figure or a
+    // toggle (before or after) changes nothing here.
+    if (tr.selection && !dragging) {
+      const touched = [...tr.startState.selection.ranges, ...tr.state.selection.ranges].some((r) =>
+        this.spans.some((s) => r.from <= s.to && r.to >= s.from),
+      );
+      if (touched) return BlockLayer.build(tr.state, dragging);
+    }
+    return drag === undefined ? this : new BlockLayer(this.decorations, this.covered, this.collapsed, this.spans, dragging);
+  }
+}
+
+/** Exported for tests. */
+export const blockLayer = StateField.define<BlockLayer>({
+  create: (state) => {
+    // A note just opened draws whole if it parses quickly; parseAhead finishes the rest.
+    ensureSyntaxTree(state, state.doc.length, 50);
+    return BlockLayer.build(state);
   },
-  provide: (field) => [openDetails, EditorView.decorations.from(field)],
+  update: (layer, tr) => layer.update(tr),
+  provide: (field) => EditorView.decorations.from(field, (layer) => layer.decorations),
 });
+
+/** The inline layer, drawn over the viewport. */
+const inlineLayer = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = this.build(view);
+    }
+    update(update: ViewUpdate) {
+      const layer = update.state.field(blockLayer);
+      const drag = update.transactions.flatMap((tr) => tr.effects).find((e) => e.is(setDragging));
+      const selectionOnly = update.selectionSet && !update.docChanged && !update.viewportChanged;
+      if (selectionOnly && layer.dragging && !drag) return;
+      if (
+        update.docChanged ||
+        update.viewportChanged ||
+        update.selectionSet ||
+        drag ||
+        layer !== update.startState.field(blockLayer) ||
+        syntaxTree(update.state) !== syntaxTree(update.startState)
+      ) {
+        this.decorations = this.build(update.view);
+      }
+    }
+    build(view: EditorView): DecorationSet {
+      const state = view.state;
+      const layer = state.field(blockLayer);
+      const { marks, inlineReplaces } = walk(state, "inline", view.viewport);
+      // Inline replacements inside a block that's drawn as a widget would overlap it.
+      const covered = (r: Range<Decoration>) => layer.covered.some((b) => r.from >= b.from && r.to <= b.to);
+      // Nothing inside a closed toggle draws, except the toggle itself.
+      const inClosed = (r: Range<Decoration>) => layer.collapsed.some((c) => r.from >= c.from && r.to <= c.to);
+      return Decoration.set([...marks, ...inlineReplaces.filter((r) => !covered(r))].filter((r) => !inClosed(r)), true);
+    }
+  },
+  {
+    decorations: (plugin) => plugin.decorations,
+    eventHandlers: {
+      mousedown(event, view) {
+        if (event.button !== 0) return;
+        view.dispatch({ effects: setDragging.of(true) });
+        // A release outside the window may never arrive; leaving it counts too.
+        const up = () => {
+          window.removeEventListener("mouseup", up);
+          window.removeEventListener("blur", up);
+          view.dispatch({ effects: setDragging.of(false) });
+        };
+        window.addEventListener("mouseup", up);
+        window.addEventListener("blur", up);
+      },
+    },
+  },
+);
+
+/** Above this size, parsing the whole document ahead would cost more than it gives. */
+const PARSE_AHEAD_LIMIT = 500_000;
+
+/**
+ * Parses the rest of the document in idle time, a few milliseconds at a time,
+ * so tables and toggles far below the viewport draw (and have their height)
+ * before they're scrolled to. The editor itself parses only near the viewport.
+ */
+const parseAhead = ViewPlugin.fromClass(
+  class {
+    private idle = 0;
+    constructor(private readonly view: EditorView) {
+      this.schedule();
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged) this.schedule();
+    }
+    schedule() {
+      if (this.idle || PARSE_AHEAD_LIMIT < this.view.state.doc.length) return;
+      this.idle = requestIdleCallback(() => this.work(), { timeout: 2000 });
+    }
+    work() {
+      this.idle = 0;
+      const state = this.view.state;
+      if (ensureSyntaxTree(state, state.doc.length, 5)) {
+        // Takes in the finished tree (see LanguageState.apply).
+        if (syntaxTree(state).length < state.doc.length) this.view.dispatch({});
+      } else {
+        this.schedule();
+      }
+    }
+    destroy() {
+      if (this.idle) cancelIdleCallback(this.idle);
+    }
+  },
+);
+
+export const livePreview: Extension = [openDetails, blockLayer, inlineLayer, parseAhead];
