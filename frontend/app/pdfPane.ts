@@ -6,19 +6,19 @@ import { pdfActions } from "../editor/widgets";
 import { mountPdf, type PdfHandle } from "../ui/pdfView";
 import { $ } from "../util";
 import { reportError, setBreadcrumbs, setStatus } from "./header";
-import { pdfPane, showPdfPane } from "./mainPane";
+import { onPaneChange, showPdfPane } from "./mainPane";
 import { current, leaveNote, showFile } from "./session";
 
 /** The PDF shown, if any. */
 let shown: string | null = null;
 export let pdf: PdfHandle | null = null;
 
-pdfPane.close = () => {
+onPaneChange(() => {
   pdf?.destroy();
   pdf = null;
   shown = null;
   $("pdf-pane").hidden = true;
-};
+});
 
 /** Opens a PDF from the folder (root-relative path) at `page`. */
 export async function openPdf(path: string, page = 1): Promise<void> {

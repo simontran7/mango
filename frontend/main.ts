@@ -13,9 +13,9 @@ import { openFolder, save } from "./app/session";
 import { bindShortcuts } from "./app/shortcuts";
 import { restoreToggles } from "./app/toggles";
 import { treeHandlers } from "./app/treeActions";
-import { initTree } from "./ui/tree";
+import { fileTree } from "./ui/tree";
 
-initTree(treeHandlers);
+fileTree.setHandlers(treeHandlers);
 bindShortcuts();
 restoreToggles();
 void getCurrentWindow().onCloseRequested(() => save());

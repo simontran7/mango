@@ -2,10 +2,11 @@
 
 import { $ } from "../util";
 
-/** Set by the PDF pane: tears down the open PDF when the pane changes. */
-export const pdfPane = { close: () => {} };
-/** Set by the version history: hides it when the pane changes. */
-export const historyPane = { close: () => {} };
+/** What the PDF pane and the version history do to step aside when the pane changes. */
+const closers: (() => void)[] = [];
+
+/** Runs `close` whenever the main pane changes, to tear down what it showed. */
+export const onPaneChange = (close: () => void) => closers.push(close);
 
 /** Header buttons that act on a note, so hidden while a PDF or the welcome screen shows. */
 const NOTE_BUTTONS = ["history-button", "outline-toggle", "mode-toggle"];
@@ -16,8 +17,7 @@ export const setFolderOpen = (open: boolean) => (folderOpen = open);
 
 /** Shows the editor, or the welcome screen with `message`. */
 export function showEditor(show: boolean, message?: string): void {
-  pdfPane.close();
-  historyPane.close();
+  for (const close of closers) close();
   // The whole row (editor and outline) goes, or it would keep the space and push the welcome down.
   $("editor-row").hidden = !show;
   $("editor").hidden = !show;

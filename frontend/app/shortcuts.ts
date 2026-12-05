@@ -1,6 +1,6 @@
 // Keyboard shortcuts and the header buttons.
 
-import { startCreate } from "../ui/tree";
+import { fileTree } from "../ui/tree";
 import { $, IS_MAC } from "../util";
 import { setUpHistory } from "./history";
 import { focusFind, pdf } from "./pdfPane";
@@ -13,7 +13,7 @@ const SHORTCUTS: { key: string; shift?: boolean; run: () => void; when?: () => b
   { key: "p", run: quickSwitcher },
   { key: "f", shift: true, run: folderSearch },
   { key: "f", run: focusFind, when: () => pdf !== null },
-  { key: "n", run: () => startCreate("note") },
+  { key: "n", run: () => fileTree.startCreate("note") },
   { key: "o", run: () => void pickFolder() },
   { key: "o", shift: true, run: () => toggleOutline() },
   { key: "e", run: toggleReading },
@@ -35,8 +35,8 @@ export function bindShortcuts(): void {
     true,
   );
 
-  $("new-note").addEventListener("click", () => startCreate("note"));
-  $("new-folder").addEventListener("click", () => startCreate("folder"));
+  $("new-note").addEventListener("click", () => fileTree.startCreate("note"));
+  $("new-folder").addEventListener("click", () => fileTree.startCreate("folder"));
   $("folder-name").addEventListener("click", () => void pickFolder());
   $("welcome-open").addEventListener("click", () => void pickFolder());
   bindWelcomeActions();
@@ -53,7 +53,7 @@ export function bindShortcuts(): void {
 function bindWelcomeActions(): void {
   const actions: Record<string, () => void> = {
     switch: quickSwitcher,
-    new: () => startCreate("note"),
+    new: () => fileTree.startCreate("note"),
     search: folderSearch,
   };
   for (const button of $("welcome-actions").querySelectorAll<HTMLButtonElement>("button")) {

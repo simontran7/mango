@@ -1,8 +1,9 @@
-// The file tree: colored folder icons that open and close, indent
-// guides, a selection, and new note / new folder actions that create
-// items inline, inside the selected folder.
+// The file tree: colored folder icons that open and close, indent guides, a
+// selection, inline rename, drag and drop, and new note / new folder actions
+// that create items inline, inside the selected folder.
 
 import type { NoteMeta, Tree } from "../api";
+import { dirOf, shiftPath } from "../util";
 import { openMenu } from "./contextMenu";
 import { collect } from "./finderFiles";
 import { FOLDER_ICON, FOLDER_OPEN_ICON, folderColor, iconFor } from "./fileIcons";
@@ -20,421 +21,388 @@ export interface TreeHandlers {
   openAsset(path: string): void;
   /** Opens a PDF in the main pane. */
   openPdf(path: string): void;
-  /** Copies files dropped from Finder into folder `dir` ("" = root). */
   /** Copies files dropped from Finder, each into its folder ("" = root). */
   importFiles(files: { dir: string; file: File }[]): Promise<void>;
 }
 
+type ItemKind = "note" | "folder";
+
+/** A folder of the tree, built from the flat lists the backend sends. */
 interface Folder {
   folders: Map<string, Folder>;
   notes: NoteMeta[];
   assets: string[];
 }
 
-type Pending = { kind: "note" | "folder"; parent: string };
+/** A row the tree acts on: its path, and whether it's a folder. */
+interface Item {
+  path: string;
+  folder: boolean;
+}
 
-const treeRoot = document.getElementById("tree")!;
-/** Per nesting level: about an icon's width, since no chevron marks the depth any more. */
+/** Per nesting level: about an icon's width, since no chevron marks the depth. */
 const INDENT_PX = 16;
-const openFolders = new Set<string>();
-let tree: Tree = { notes: [], folders: [], assets: [] };
-let current: string | null = null;
-let handlers: TreeHandlers | null = null;
-/** The row last clicked; new items go in it (a folder) or beside it (a note). */
-let selected: { path: string; folder: boolean } | null = null;
-let pending: Pending | null = null;
-/** The row being renamed inline. */
-let renaming: string | null = null;
-/** The row being dragged. */
-let dragging: { path: string; folder: boolean } | null = null;
+/** A private drag type, not text/plain, which the editor would insert as text. */
+const DRAG_TYPE = "application/x-notes-path";
 
-const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
-const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
+const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+const childPath = (parent: string, name: string) => (parent ? `${parent}/${name}` : name);
+const indent = (depth: number) => `${8 + depth * INDENT_PX}px`;
 
-function build(): Folder {
-  const root: Folder = { folders: new Map(), notes: [], assets: [] };
-  const folderAt = (path: string): Folder => {
-    let folder = root;
-    for (const part of path ? path.split("/") : []) {
-      let next = folder.folders.get(part);
-      if (!next) {
-        next = { folders: new Map(), notes: [], assets: [] };
-        folder.folders.set(part, next);
-      }
-      folder = next;
-    }
-    return folder;
-  };
-  for (const path of tree.folders) folderAt(path);
-  for (const note of tree.notes) folderAt(parentOf(note.path)).notes.push(note);
-  for (const asset of tree.assets ?? []) folderAt(parentOf(asset)).assets.push(asset);
-  return root;
-}
+export class FileTree {
+  private handlers: TreeHandlers | null = null;
+  private tree: Tree = { notes: [], folders: [], assets: [] };
+  /** The note or file shown in the main pane. */
+  private shown: string | null = null;
+  private readonly openFolders = new Set<string>();
+  /** The row last clicked; new items go in it (a folder) or beside it (a file). */
+  private selected: Item | null = null;
+  /** A new note or folder being named inline, and the folder it goes in. */
+  private pending: { kind: ItemKind; parent: string } | null = null;
+  /** The row being renamed inline. */
+  private renaming: string | null = null;
+  private dragging: Item | null = null;
 
-function row(depth: number, cls: string, label: string, title?: string, color?: string): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.className = `tree-row ${cls}`;
-  button.style.paddingLeft = `${8 + depth * INDENT_PX}px`;
-  // No chevron: a folder's own icon shows open or closed.
-  const isFolder = cls.includes("tree-folder");
-  const icon = document.createElement("span");
-  icon.className = "tree-icon";
-  if (isFolder) icon.innerHTML = /\bopen\b/.test(cls) ? FOLDER_OPEN_ICON : FOLDER_ICON;
-  else {
-    // Notes are labeled without ".md", so name the type for them.
-    const file = iconFor(cls.includes("tree-note") ? `${label}.md` : label);
-    icon.innerHTML = file.html;
-    icon.classList.add(file.cls);
+  constructor(private readonly root: HTMLElement) {
+    this.listen();
   }
-  if (color) icon.style.color = color;
-  const text = document.createElement("span");
-  text.className = "tree-label";
-  text.textContent = label;
-  button.append(icon, text);
-  // A tooltip that repeats the label only lingers over the editor (WebKit).
-  if (title && title !== label) button.title = title;
-  return button;
-}
 
-/** A right-click menu for a tree row. */
-function showMenu(e: MouseEvent, path: string, folder: boolean): void {
-  selected = { path, folder };
-  render();
-  const label = folder ? "Delete Folder" : /\.md$/i.test(path) ? "Delete Note" : "Delete File";
-  openMenu(e, [
-    {
-      label: "Rename",
-      run: () => {
-        renaming = path;
-        render();
-      },
-    },
-    { label, danger: true, run: () => void handlers?.remove(path) },
-  ]);
-}
-
-/** Where a drop on this row lands: into a folder row, beside a file row. */
-const dropFolder = (row: HTMLElement | null): string =>
-  !row ? "" : row.dataset.folder === "1" ? row.dataset.path! : parentOf(row.dataset.path!);
-
-/** Whether `dragging` may drop into folder `into`: not where it already is, nor into itself. */
-function canDrop(into: string, drag = dragging): boolean {
-  if (!drag) return false;
-  if (parentOf(drag.path) === into) return false;
-  return !(drag.folder && (into === drag.path || into.startsWith(`${drag.path}/`)));
-}
-
-/** A tree row's shared behavior: right-click menu, and dragging it elsewhere. */
-function wire(button: HTMLButtonElement, path: string, folder: boolean): void {
-  button.dataset.path = path;
-  button.dataset.folder = folder ? "1" : "";
-  button.draggable = true;
-  button.addEventListener("contextmenu", (e) => showMenu(e, path, folder));
-  button.addEventListener("dragstart", (e) => {
-    dragging = { path, folder };
-    // A private type, not text/plain: the editor or the webview would take a
-    // plain path as text to insert or a link to open.
-    e.dataTransfer?.setData("application/x-notes-path", path);
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-  });
-  button.addEventListener("dragend", () => {
-    dragging = null;
-    clearDropTarget();
-  });
-}
-
-function clearDropTarget(): void {
-  treeRoot.classList.remove("drop-root");
-  for (const el of treeRoot.querySelectorAll(".drop-target")) el.classList.remove("drop-target");
-}
-
-/** Highlights the folder a drop would land in (the whole tree for the root). */
-function showDropTarget(into: string): void {
-  clearDropTarget();
-  if (!into) treeRoot.classList.add("drop-root");
-  else treeRoot.querySelector<HTMLElement>(`.tree-folder[data-path="${CSS.escape(into)}"]`)?.classList.add("drop-target");
-}
-
-/**
- * The row a name box sits in, laid out like a tree row: indent, the item's
- * icon, then the box where the label would be.
- */
-function inputShell(depth: number, icon: { html: string; cls?: string; color?: string }): HTMLDivElement {
-  const wrap = document.createElement("div");
-  wrap.className = "tree-input";
-  wrap.style.paddingLeft = `${8 + depth * INDENT_PX}px`;
-  const glyph = document.createElement("span");
-  glyph.className = `tree-icon${icon.cls ? ` ${icon.cls}` : ""}`;
-  glyph.innerHTML = icon.html;
-  if (icon.color) glyph.style.color = icon.color;
-  wrap.append(glyph);
-  return wrap;
-}
-
-/** The inline box for renaming a row, prefilled with its name (notes without `.md`). */
-function renameInput(depth: number, path: string, folder: boolean): HTMLElement {
-  const wrap = inputShell(depth, folder ? { html: FOLDER_ICON, color: folderColor(path) } : iconFor(path.slice(path.lastIndexOf("/") + 1)));
-  const box = document.createElement("input");
-  box.spellcheck = false;
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  /** The extension (".md", ".pdf", ".png"): kept out of the box and always put back. */
-  const ext = folder ? "" : (/\.[^./]+$/.exec(name)?.[0] ?? "");
-  box.value = ext ? name.slice(0, -ext.length) : name;
-  let done = false;
-  const finish = async (commit: boolean) => {
-    if (done) return;
-    done = true;
-    renaming = null;
-    const next = box.value.trim().replace(/\//g, "");
-    if (commit && next && next !== box.defaultValue && handlers) {
-      const parent = parentOf(path);
-      // The type never changes by rename: a typed-in copy of the extension isn't doubled.
-      const stem = ext && next.toLowerCase().endsWith(ext.toLowerCase()) ? next.slice(0, -ext.length) : next;
-      const file = `${stem}${ext}`;
-      const to = `${parent ? `${parent}/` : ""}${file}`;
-      if (to !== path) await moved(path, to, folder);
-    }
-    render();
-  };
-  box.defaultValue = box.value;
-  box.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") void finish(true);
-    else if (e.key === "Escape") void finish(false);
-    else return;
-    e.preventDefault();
-    e.stopPropagation();
-  });
-  box.addEventListener("blur", () => void finish(true));
-  wrap.append(box);
-  queueMicrotask(() => {
-    box.focus();
-    box.select();
-  });
-  return wrap;
-}
-
-/** Runs a move, carrying open folders and the selection to the new path. */
-async function moved(from: string, to: string, folder: boolean): Promise<void> {
-  if (!handlers) return;
-  const shift = (p: string) => (p === from ? to : p.startsWith(`${from}/`) ? to + p.slice(from.length) : p);
-  await handlers.move(from, to);
-  if (folder) for (const p of [...openFolders]) if (shift(p) !== p) openFolders.delete(p), openFolders.add(shift(p));
-  if (selected) selected = { ...selected, path: shift(selected.path) };
-  const parent = parentOf(to);
-  if (parent) openFolders.add(parent);
-}
-
-/** The inline name box VS Code shows for a new file or folder. */
-function input(depth: number, kind: Pending["kind"], parent: string): HTMLElement {
-  const wrap = inputShell(depth, kind === "note" ? iconFor("new.md") : { html: FOLDER_ICON, color: folderColor(parent) });
-  const box = document.createElement("input");
-  if (kind === "folder") {
-    // The icon takes on the color the folder will have (it comes from the path) as you type.
-    const glyph = wrap.querySelector<HTMLElement>(".tree-icon")!;
-    box.addEventListener("input", () => {
-      const name = box.value.trim();
-      glyph.style.color = folderColor(parent ? `${parent}/${name}` : name);
-    });
+  /** Sets what the tree's actions do; called once at startup. */
+  setHandlers(handlers: TreeHandlers): void {
+    this.handlers = handlers;
   }
-  box.spellcheck = false;
-  box.placeholder = kind === "note" ? "Note name" : "Folder name";
-  let done = false;
-  const finish = async (commit: boolean) => {
-    if (done) return;
-    done = true;
-    pending = null;
-    const name = box.value.trim().replace(/^\/+|\/+$/g, "");
-    if (commit && name && handlers) {
-      const path = parent ? `${parent}/${name}` : name;
-      if (kind === "note") await handlers.createNote(path.replace(/\.md$/, ""));
-      else {
-        await handlers.createFolder(path);
-        openFolders.add(path);
-        selected = { path, folder: true };
-      }
-    }
-    render();
-  };
-  box.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") void finish(true);
-    else if (e.key === "Escape") void finish(false);
-    else return;
-    e.preventDefault();
-    e.stopPropagation();
-  });
-  box.addEventListener("blur", () => void finish(true));
-  wrap.append(box);
-  queueMicrotask(() => box.focus());
-  return wrap;
-}
 
-function render(): void {
-  const list = (folder: Folder, prefix: string, depth: number): HTMLUListElement => {
+  /** Draws `tree`, with `shown` (the note or file in the main pane) highlighted and revealed. */
+  show(tree: Tree, shown: string | null): void {
+    this.tree = tree;
+    if (shown && shown !== this.shown) {
+      // Reveal it, like VS Code's "auto reveal".
+      for (let dir = dirOf(shown); dir; dir = dirOf(dir)) this.openFolders.add(dir);
+      this.selected = { path: shown, folder: false };
+    }
+    this.shown = shown;
+    this.render();
+  }
+
+  /** Starts an inline new note or folder in the selected folder (or the selected file's folder). */
+  startCreate(kind: ItemKind): void {
+    const parent = !this.selected ? "" : this.selected.folder ? this.selected.path : dirOf(this.selected.path);
+    if (parent) this.openFolders.add(parent);
+    this.pending = { kind, parent };
+    this.render();
+  }
+
+  private render(): void {
+    this.root.replaceChildren(this.list(this.build(), "", 0));
+    this.root.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+  }
+
+  private build(): Folder {
+    const root: Folder = { folders: new Map(), notes: [], assets: [] };
+    const folderAt = (path: string): Folder => {
+      let folder = root;
+      for (const part of path ? path.split("/") : []) {
+        let next = folder.folders.get(part);
+        if (!next) folder.folders.set(part, (next = { folders: new Map(), notes: [], assets: [] }));
+        folder = next;
+      }
+      return folder;
+    };
+    for (const path of this.tree.folders) folderAt(path);
+    for (const note of this.tree.notes) folderAt(dirOf(note.path)).notes.push(note);
+    for (const asset of this.tree.assets) folderAt(dirOf(asset)).assets.push(asset);
+    return root;
+  }
+
+  /** The rows of `folder` (at `prefix`): a pending new item, folders, notes, then other files. */
+  private list(folder: Folder, prefix: string, depth: number): HTMLUListElement {
     const ul = document.createElement("ul");
     // The guide runs under the parent folder's icon (2px margin + half its 17px width).
     if (depth > 0) ul.style.setProperty("--guide", `${8 + (depth - 1) * INDENT_PX + 10}px`);
-    if (pending && pending.parent === prefix) {
+    const add = (...children: HTMLElement[]) => {
       const li = document.createElement("li");
-      li.append(input(depth, pending.kind, prefix));
+      li.append(...children);
       ul.append(li);
-    }
+    };
+    if (this.pending?.parent === prefix) add(this.createInput(depth, this.pending.kind, prefix));
     for (const [name, child] of [...folder.folders].sort(([a], [b]) => a.localeCompare(b))) {
-      const path = prefix ? `${prefix}/${name}` : name;
-      const isOpen = openFolders.has(path);
-      const li = document.createElement("li");
-      if (renaming === path) {
-        li.append(renameInput(depth, path, true));
-        ul.append(li);
+      const path = childPath(prefix, name);
+      if (this.renaming === path) {
+        add(this.renameInput(depth, { path, folder: true }));
         continue;
       }
-      const button = row(depth, `tree-folder${isOpen ? " open" : ""}`, name, undefined, folderColor(path));
-      if (selected?.path === path) button.classList.add("selected");
+      const isOpen = this.openFolders.has(path);
+      const button = this.row(depth, { path, folder: true }, name, { html: isOpen ? FOLDER_OPEN_ICON : FOLDER_ICON, color: folderColor(path) });
+      button.classList.add("tree-folder");
+      button.classList.toggle("open", isOpen);
       button.addEventListener("click", () => {
-        if (isOpen) openFolders.delete(path);
-        else openFolders.add(path);
-        selected = { path, folder: true };
-        render();
+        if (isOpen) this.openFolders.delete(path);
+        else this.openFolders.add(path);
+        this.selected = { path, folder: true };
+        this.render();
       });
-      wire(button, path, true);
-      li.append(button);
-      if (isOpen) li.append(list(child, path, depth + 1));
-      ul.append(li);
+      if (isOpen) add(button, this.list(child, path, depth + 1));
+      else add(button);
     }
     for (const note of [...folder.notes].sort((a, b) => a.path.localeCompare(b.path))) {
-      const li = document.createElement("li");
-      if (renaming === note.path) {
-        li.append(renameInput(depth, note.path, false));
-        ul.append(li);
+      if (this.renaming === note.path) {
+        add(this.renameInput(depth, { path: note.path, folder: false }));
         continue;
       }
-      const button = row(depth, "tree-note", fileName(note.path), note.title);
-      if (note.path === current) button.classList.add("active");
-      if (selected?.path === note.path) button.classList.add("selected");
+      const name = baseName(note.path).replace(/\.md$/, "");
+      const button = this.row(depth, { path: note.path, folder: false }, name, iconFor(baseName(note.path)));
+      button.classList.add("tree-note");
+      // A tooltip that repeats the label only lingers over the editor (WebKit).
+      if (note.title !== name) button.title = note.title;
       button.addEventListener("click", () => {
-        selected = { path: note.path, folder: false };
-        handlers?.open(note.path);
+        this.selected = { path: note.path, folder: false };
+        this.handlers?.open(note.path);
       });
-      wire(button, note.path, false);
-      li.append(button);
-      ul.append(li);
+      add(button);
     }
     for (const asset of [...folder.assets].sort((a, b) => a.localeCompare(b))) {
-      const li = document.createElement("li");
-      if (renaming === asset) {
-        li.append(renameInput(depth, asset, false));
-        ul.append(li);
+      if (this.renaming === asset) {
+        add(this.renameInput(depth, { path: asset, folder: false }));
         continue;
       }
       // Assets keep their extension, so "photo.png" reads as a file, not a note.
-      const button = row(depth, "tree-asset", asset.slice(asset.lastIndexOf("/") + 1), "Open in the default app");
-      if (selected?.path === asset) button.classList.add("selected");
-      if (asset === current) button.classList.add("active");
+      const button = this.row(depth, { path: asset, folder: false }, baseName(asset), iconFor(baseName(asset)));
+      button.classList.add("tree-asset");
       const isPdf = /\.pdf$/i.test(asset);
-      if (isPdf) button.title = "Open (double-click: default app)";
+      button.title = isPdf ? "Open (double-click: default app)" : "Open in the default app";
       button.addEventListener("click", () => {
-        selected = { path: asset, folder: false };
-        if (isPdf) handlers?.openPdf(asset);
-        else render();
+        this.selected = { path: asset, folder: false };
+        if (isPdf) this.handlers?.openPdf(asset);
+        else this.render();
       });
-      button.addEventListener("dblclick", () => handlers?.openAsset(asset));
-      wire(button, asset, false);
-      li.append(button);
-      ul.append(li);
+      button.addEventListener("dblclick", () => this.handlers?.openAsset(asset));
+      add(button);
     }
     return ul;
-  };
-  treeRoot.replaceChildren(list(build(), "", 0));
-  treeRoot.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** A tree row: icon and label, with the selection, a right-click menu and dragging. */
+  private row(depth: number, item: Item, label: string, icon: { html: string; cls?: string; color?: string }): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.className = "tree-row";
+    button.style.paddingLeft = indent(depth);
+    const glyph = document.createElement("span");
+    glyph.className = "tree-icon";
+    glyph.innerHTML = icon.html;
+    if (icon.cls) glyph.classList.add(icon.cls);
+    if (icon.color) glyph.style.color = icon.color;
+    const text = document.createElement("span");
+    text.className = "tree-label";
+    text.textContent = label;
+    button.append(glyph, text);
+    button.classList.toggle("selected", this.selected?.path === item.path);
+    button.classList.toggle("active", !item.folder && this.shown === item.path);
+    button.dataset.path = item.path;
+    button.dataset.folder = item.folder ? "1" : "";
+    button.draggable = true;
+    button.addEventListener("contextmenu", (e) => this.showMenu(e, item));
+    button.addEventListener("dragstart", (e) => {
+      this.dragging = item;
+      e.dataTransfer?.setData(DRAG_TYPE, item.path);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+    });
+    button.addEventListener("dragend", () => {
+      this.dragging = null;
+      this.clearDropTarget();
+    });
+    return button;
+  }
+
+  private showMenu(e: MouseEvent, item: Item): void {
+    this.selected = item;
+    this.render();
+    const label = item.folder ? "Delete Folder" : /\.md$/i.test(item.path) ? "Delete Note" : "Delete File";
+    openMenu(e, [
+      {
+        label: "Rename",
+        run: () => {
+          this.renaming = item.path;
+          this.render();
+        },
+      },
+      { label, danger: true, run: () => void this.handlers?.remove(item.path) },
+    ]);
+  }
+
+  /** The inline box for renaming a row, prefilled with its name; the extension stays out of it. */
+  private renameInput(depth: number, item: Item): HTMLElement {
+    const name = baseName(item.path);
+    const icon = item.folder ? { html: FOLDER_ICON, color: folderColor(item.path) } : iconFor(name);
+    // The type never changes by rename, so the extension is kept out of the box and put back.
+    const ext = item.folder ? "" : (/\.[^./]+$/.exec(name)?.[0] ?? "");
+    const initial = ext ? name.slice(0, -ext.length) : name;
+    const { wrap, box } = this.nameBox(depth, icon, async (typed) => {
+      this.renaming = null;
+      const next = typed?.replace(/\//g, "");
+      if (!next || next === initial) return;
+      // A typed-in copy of the extension isn't doubled.
+      const stem = ext && next.toLowerCase().endsWith(ext.toLowerCase()) ? next.slice(0, -ext.length) : next;
+      const to = childPath(dirOf(item.path), stem + ext);
+      if (to !== item.path) await this.move(item, to);
+    });
+    box.value = initial;
+    queueMicrotask(() => box.select());
+    return wrap;
+  }
+
+  /** The inline name box VS Code shows for a new file or folder. */
+  private createInput(depth: number, kind: ItemKind, parent: string): HTMLElement {
+    const icon = kind === "note" ? iconFor("new.md") : { html: FOLDER_ICON, color: folderColor(parent) };
+    const { wrap, box } = this.nameBox(depth, icon, async (typed) => {
+      this.pending = null;
+      const name = typed?.replace(/^\/+|\/+$/g, "");
+      if (!name) return;
+      const path = childPath(parent, name);
+      if (kind === "note") return this.handlers?.createNote(path.replace(/\.md$/, ""));
+      await this.handlers?.createFolder(path);
+      this.openFolders.add(path);
+      this.selected = { path, folder: true };
+    });
+    box.placeholder = kind === "note" ? "Note name" : "Folder name";
+    if (kind === "folder") {
+      // The icon takes on the color the folder will have (it comes from the path) as you type.
+      const glyph = wrap.querySelector<HTMLElement>(".tree-icon")!;
+      box.addEventListener("input", () => (glyph.style.color = folderColor(childPath(parent, box.value.trim()))));
+    }
+    return wrap;
+  }
+
+  /**
+   * A name box laid out like a tree row (indent, icon, then the box where the
+   * label would be). Enter or leaving it runs `settle` with the trimmed name,
+   * Escape with null; then the tree redraws.
+   */
+  private nameBox(depth: number, icon: { html: string; cls?: string; color?: string }, settle: (name: string | null) => Promise<unknown>) {
+    const wrap = document.createElement("div");
+    wrap.className = "tree-input";
+    wrap.style.paddingLeft = indent(depth);
+    const glyph = document.createElement("span");
+    glyph.className = `tree-icon${icon.cls ? ` ${icon.cls}` : ""}`;
+    glyph.innerHTML = icon.html;
+    if (icon.color) glyph.style.color = icon.color;
+    const box = document.createElement("input");
+    box.spellcheck = false;
+    wrap.append(glyph, box);
+    let done = false;
+    const finish = async (keep: boolean) => {
+      if (done) return;
+      done = true;
+      await settle(keep ? box.value.trim() : null);
+      this.render();
+    };
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") void finish(true);
+      else if (e.key === "Escape") void finish(false);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    box.addEventListener("blur", () => void finish(true));
+    queueMicrotask(() => box.focus());
+    return { wrap, box };
+  }
+
+  /** Moves an item, carrying open folders and the selection to its new path. */
+  private async move(item: Item, to: string): Promise<void> {
+    if (!this.handlers) return;
+    await this.handlers.move(item.path, to);
+    if (item.folder) {
+      for (const p of [...this.openFolders]) {
+        const next = shiftPath(p, item.path, to);
+        if (next !== p) this.openFolders.delete(p), this.openFolders.add(next);
+      }
+    }
+    if (this.selected) this.selected = { ...this.selected, path: shiftPath(this.selected.path, item.path, to) };
+    if (dirOf(to)) this.openFolders.add(dirOf(to));
+  }
+
+  /** Where a drop on the row under `target` lands: into a folder row, beside a file row, else the root. */
+  private dropFolder(target: EventTarget | null): string {
+    const row = (target as HTMLElement).closest<HTMLElement>(".tree-row");
+    if (!row) return "";
+    return row.dataset.folder === "1" ? row.dataset.path! : dirOf(row.dataset.path!);
+  }
+
+  /** Whether `drag` may drop into folder `into`: not where it already is, nor into itself. */
+  private canDrop(into: string, drag: Item | null): boolean {
+    if (!drag || dirOf(drag.path) === into) return false;
+    return !(drag.folder && (into === drag.path || into.startsWith(`${drag.path}/`)));
+  }
+
+  private clearDropTarget(): void {
+    this.root.classList.remove("drop-root");
+    for (const el of this.root.querySelectorAll(".drop-target")) el.classList.remove("drop-target");
+  }
+
+  /** Highlights the folder a drop would land in (the whole tree for the root). */
+  private showDropTarget(into: string): void {
+    this.clearDropTarget();
+    if (!into) this.root.classList.add("drop-root");
+    else this.root.querySelector<HTMLElement>(`.tree-folder[data-path="${CSS.escape(into)}"]`)?.classList.add("drop-target");
+  }
+
+  private listen(): void {
+    // Clicking empty space below the rows selects the folder root, so new items go there.
+    this.root.addEventListener("click", (e) => {
+      if (e.target !== this.root) return;
+      this.selected = null;
+      this.render();
+    });
+    // Dropping: onto a folder moves into it, onto a file beside it, onto empty space to the root.
+    const fromFinder = (e: DragEvent) => !this.dragging && !!e.dataTransfer?.types.includes("Files");
+    this.root.addEventListener("dragover", (e) => {
+      const into = this.dropFolder(e.target);
+      if (fromFinder(e)) {
+        // Files from Finder copy into the folder under the pointer.
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+        this.showDropTarget(into);
+      } else if (this.canDrop(into, this.dragging)) {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        this.showDropTarget(into);
+      } else {
+        this.clearDropTarget();
+      }
+    });
+    this.root.addEventListener("dragleave", (e) => {
+      if (!this.root.contains(e.relatedTarget as Node)) this.clearDropTarget();
+    });
+    this.root.addEventListener("drop", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.clearDropTarget();
+      const into = this.dropFolder(e.target);
+      const drag = this.dragging;
+      this.dragging = null;
+      if (drag) {
+        if (this.canDrop(into, drag)) void this.move(drag, childPath(into, baseName(drag.path))).then(() => this.render());
+        return;
+      }
+      // The entries must be taken now: the drop's data is gone once this handler returns.
+      const entries = [...(e.dataTransfer?.items ?? [])]
+        .filter((item) => item.kind === "file")
+        .map((item) => item.webkitGetAsEntry())
+        .filter((entry): entry is FileSystemEntry => entry !== null);
+      if (!entries.length) return;
+      if (into) this.openFolders.add(into);
+      void collect(entries, into, (p) => this.tree.folders.includes(p)).then((files) => this.handlers?.importFiles(files));
+    });
+    // Anywhere else, a drop does nothing. Unhandled, the webview would open the
+    // dropped item in place of the app. The editor still handles its own drags
+    // (moving selected text), because it acts on the event before it gets here.
+    document.addEventListener("dragover", (e) => e.preventDefault());
+    document.addEventListener("drop", (e) => {
+      e.preventDefault();
+      this.dragging = null;
+      this.clearDropTarget();
+    });
+  }
 }
 
-/** Sets what the tree's actions do; called once at startup. */
-export function initTree(on: TreeHandlers): void {
-  handlers = on;
-}
-
-/** Draws `next`, with `open` (the note or file shown) highlighted and revealed. */
-export function renderTree(next: Tree, open: string | null): void {
-  tree = next;
-  if (open !== current && open) {
-    // Reveal the open note, like VS Code's "auto reveal".
-    const parts = open.split("/");
-    for (let i = 1; i < parts.length; i++) openFolders.add(parts.slice(0, i).join("/"));
-    selected = { path: open, folder: false };
-  }
-  current = open;
-  render();
-}
-
-/** Starts an inline new note or folder in the selected folder (or the selected note's folder). */
-export function startCreate(kind: Pending["kind"]): void {
-  const parent = !selected ? "" : selected.folder ? selected.path : parentOf(selected.path);
-  if (parent) openFolders.add(parent);
-  pending = { kind, parent };
-  render();
-}
-
-// Clicking empty space below the rows selects the folder root, so new items go there.
-treeRoot.addEventListener("click", (e) => {
-  if (e.target === treeRoot) {
-    selected = null;
-    render();
-  }
-});
-
-// Dropping: onto a folder moves into it, onto a file beside it, onto empty space to the root.
-const fromFinder = (e: DragEvent) => !dragging && !!e.dataTransfer?.types.includes("Files");
-
-treeRoot.addEventListener("dragover", (e) => {
-  if (fromFinder(e)) {
-    // Files from Finder copy into the folder under the pointer.
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-    showDropTarget(dropFolder((e.target as HTMLElement).closest<HTMLElement>(".tree-row")));
-    return;
-  }
-  if (!dragging) return;
-  const into = dropFolder((e.target as HTMLElement).closest<HTMLElement>(".tree-row"));
-  if (!canDrop(into)) {
-    clearDropTarget();
-    return;
-  }
-  e.preventDefault();
-  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-  showDropTarget(into);
-});
-treeRoot.addEventListener("dragleave", (e) => {
-  if (!treeRoot.contains(e.relatedTarget as Node)) clearDropTarget();
-});
-treeRoot.addEventListener("drop", (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  clearDropTarget();
-  // The entries must be taken now: the drop's data is gone once this handler returns.
-  const entries = [...(e.dataTransfer?.items ?? [])]
-    .filter((item) => item.kind === "file")
-    .map((item) => item.webkitGetAsEntry())
-    .filter((entry): entry is FileSystemEntry => entry !== null);
-  if (!dragging && entries.length) {
-    const into = dropFolder((e.target as HTMLElement).closest<HTMLElement>(".tree-row"));
-    if (into) openFolders.add(into);
-    void collect(entries, into, (p) => tree.folders.includes(p)).then((files) => handlers?.importFiles(files));
-    return;
-  }
-  const drag = dragging;
-  dragging = null;
-  if (!drag) return;
-  const into = dropFolder((e.target as HTMLElement).closest<HTMLElement>(".tree-row"));
-  if (!canDrop(into, drag)) return;
-  const name = drag.path.slice(drag.path.lastIndexOf("/") + 1);
-  void moved(drag.path, into ? `${into}/${name}` : name, drag.folder).then(render);
-});
-
-// Anywhere else, a drop does nothing. Unhandled, the webview would open the
-// dropped item in place of the app. The editor still handles its own drags
-// (moving selected text), because it acts on the event before it gets here.
-document.addEventListener("dragover", (e) => e.preventDefault());
-document.addEventListener("drop", (e) => {
-  e.preventDefault();
-  dragging = null;
-  clearDropTarget();
-});
+export const fileTree = new FileTree(document.getElementById("tree")!);

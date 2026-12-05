@@ -9,7 +9,7 @@ import { readingExtension, readingMode } from "../editor/reading";
 import { filesChanged, setKnownFiles } from "../editor/knownFiles";
 import { createState, type EditorHooks } from "../editor/setup";
 import { createOutline } from "../ui/outline";
-import { renderTree } from "../ui/tree";
+import { fileTree } from "../ui/tree";
 import { $, bare, dirOf, joinPath, MOD, shiftPath } from "../util";
 import { pickImage, saveDroppedFile, savePastedImage } from "./attachments";
 import { reportError, setBreadcrumbs, setEdited, setStatus } from "./header";
@@ -45,7 +45,7 @@ export function setTree(next: Tree): void {
   notes = next.notes;
   setKnownFiles([...next.notes.map((n) => n.path), ...next.assets]);
   view.dispatch({ effects: filesChanged.of(null) });
-  renderTree(tree, current ?? shownFile);
+  fileTree.show(tree, current ?? shownFile);
 }
 
 export const refreshTree = async () => setTree(await api.listTree());
@@ -53,7 +53,7 @@ export const refreshTree = async () => setTree(await api.listTree());
 /** Marks a non-note file (a PDF) as the one shown, for the tree's highlight. */
 export function showFile(path: string | null): void {
   shownFile = path;
-  renderTree(tree, current ?? shownFile);
+  fileTree.show(tree, current ?? shownFile);
 }
 
 export function save(): Promise<void> {
@@ -155,7 +155,7 @@ export async function openNote(path: string, line?: number, heading?: string): P
     setEdited(false);
     setStatus("");
     showEditor(true);
-    renderTree(tree, current);
+    fileTree.show(tree, current);
   } else {
     // Already open, but version history or a PDF may be covering the editor.
     showEditor(true);
