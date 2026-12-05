@@ -29,6 +29,12 @@ npm test                          # editor behavior (vitest)
 cargo test --manifest-path backend/Cargo.toml
 ```
 
+Editor tests run on plain editor states; the widget tests (`*.test.ts` that
+start with `@vitest-environment happy-dom`) draw into a simulated DOM.
+`details.property.test.ts` plays random edits over toggles with fast-check.
+Link rewriting has golden cases in `backend/fixtures/relink/`: each folder
+holds `case.txt`, `input.md` and `expected.md`.
+
 ## Build the app
 
 ```sh
