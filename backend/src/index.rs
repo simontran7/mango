@@ -3,10 +3,14 @@
 //! touching disk.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Serialize;
+
+use crate::folder;
 
 struct Note {
     title: String,
@@ -49,29 +53,6 @@ static INLINE_CODE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`\n]*`
 fn stem(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.strip_suffix(".md").unwrap_or(name)
-}
-
-fn dir(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(d, _)| d)
-}
-
-/// Joins `href` onto `base` and folds `.` and `..`. `None` when it leaves the folder.
-fn join(base: &str, href: &str) -> Option<String> {
-    let mut parts: Vec<&str> = if href.starts_with('/') {
-        Vec::new()
-    } else {
-        base.split('/').filter(|p| !p.is_empty()).collect()
-    };
-    for part in href.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            p => parts.push(p),
-        }
-    }
-    Some(parts.join("/"))
 }
 
 fn decode(href: &str) -> String {
@@ -117,6 +98,23 @@ pub fn snippet(line: &str) -> String {
 }
 
 impl Index {
+    /// Reads every note, folder and asset under `root` into a fresh index.
+    pub fn build(root: &Path) -> Self {
+        let mut index = Self::default();
+        let (files, folders) = folder::scan(root);
+        let (notes, assets): (Vec<String>, Vec<String>) = files.into_iter().partition(|rel| folder::is_note(rel));
+        for dir in &folders {
+            index.add_folder(dir);
+        }
+        for rel in notes {
+            if let Ok(content) = fs::read_to_string(root.join(&rel)) {
+                index.upsert(&rel, content);
+            }
+        }
+        index.set_assets(assets);
+        index
+    }
+
     pub fn set_assets(&mut self, mut assets: Vec<String>) {
         assets.sort();
         self.assets = assets;
@@ -190,7 +188,7 @@ impl Index {
     /// first, then from the folder root, then by file name anywhere.
     pub fn resolve_asset(&self, name: &str, from: &str) -> Option<String> {
         let name = decode(name);
-        for candidate in [join(dir(from), &name), join("", &name)].into_iter().flatten() {
+        for candidate in [folder::join(folder::parent_dir(from), &name), folder::join("", &name)].into_iter().flatten() {
             if self.assets.binary_search(&candidate).is_ok() {
                 return Some(candidate);
             }
@@ -202,7 +200,6 @@ impl Index {
             .min_by_key(|a| (a.matches('/').count(), a.len()))
             .cloned()
     }
-
 }
 
 #[cfg(test)]

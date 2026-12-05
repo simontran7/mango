@@ -1,55 +1,39 @@
 //! Opening a folder: picking one, remembering the last, listing its tree.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::index::Tree;
-use crate::state::{legacy_app_dir, with_open, AppState, FolderInfo, Result};
+use crate::open_folder::FolderInfo;
+use crate::state::{legacy_app_dir, AppState, Result};
 use crate::watch;
-
-fn last_folder_file(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|d| d.join("last-folder"))
-}
-
-/// A folder given on the command line (`notes ~/notes`), used once at startup.
-fn folder_argument() -> Option<PathBuf> {
-    std::env::args_os().skip(1).map(PathBuf::from).find(|p| p.is_dir())
-}
 
 /// Opens `path`; when `path` is `None` (startup), the folder given on the
 /// command line, else the last folder opened.
 #[tauri::command]
 pub fn open_folder(app: AppHandle, state: State<AppState>, path: Option<String>) -> Result<FolderInfo> {
     let remembered = last_folder_file(&app);
-    let startup = path.is_none() && state.0.lock().map_err(|e| e.to_string())?.is_none();
     let root = match path {
         Some(p) => PathBuf::from(p),
-        None => startup
+        None => (!state.is_open()?)
             .then(folder_argument)
             .flatten()
-            .or_else(|| {
-                let file = remembered.as_ref()?;
-                // Before the rename, the last folder was kept under the old identifier.
-                let old = file.parent().map(|d| legacy_app_dir(d).join("last-folder"));
-                let text = fs::read_to_string(file).ok().or_else(|| fs::read_to_string(old?).ok())?;
-                Some(PathBuf::from(text.trim()))
-            })
+            .or_else(|| remembered.as_ref().and_then(|file| read_last_folder(file)))
             .ok_or("no folder opened yet")?,
     };
-    let open = watch::load(&app, root)?;
-    let result = open.info();
+    let open = watch::open(&app, root)?;
+    let info = open.info();
     if let Some(file) = remembered {
         let _ = file.parent().map(fs::create_dir_all);
-        let _ = fs::write(file, &result.root);
+        let _ = fs::write(file, &info.root);
     }
-    // Swap under the lock, but drop the old folder (and its watcher thread,
-    // which may be waiting on this lock) only after releasing it.
-    let old = state.0.lock().map_err(|e| e.to_string())?.replace(open);
+    // Dropped only once the lock is released: its watcher thread may be waiting on it.
+    let old = state.replace(open)?;
     drop(old);
-    Ok(result)
+    Ok(info)
 }
 
 #[tauri::command]
@@ -64,5 +48,21 @@ pub async fn pick_folder(app: AppHandle) -> Option<String> {
 
 #[tauri::command]
 pub fn list_tree(state: State<AppState>) -> Result<Tree> {
-    with_open(&state, |v| Ok(v.index.tree()))
+    state.with_open(|f| Ok(f.tree()))
+}
+
+fn last_folder_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("last-folder"))
+}
+
+/// Returns the folder kept in `file`, or where it was kept before the app was renamed.
+fn read_last_folder(file: &Path) -> Option<PathBuf> {
+    let old = file.parent().map(|d| legacy_app_dir(d).join("last-folder"));
+    let text = fs::read_to_string(file).ok().or_else(|| fs::read_to_string(old?).ok())?;
+    Some(PathBuf::from(text.trim()))
+}
+
+/// Returns a folder given on the command line (`notes ~/notes`), used once at startup.
+fn folder_argument() -> Option<PathBuf> {
+    std::env::args_os().skip(1).map(PathBuf::from).find(|p| p.is_dir())
 }

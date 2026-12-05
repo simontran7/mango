@@ -7,30 +7,13 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
+use crate::folder::{join, parent_dir};
+
 /// `](target` of a markdown link or image; the target stops at space or `)`.
 static MD_TARGET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\]\()([^)\s<>]+)").unwrap());
 /// `src="target"` of an `<img>` tag.
 static IMG_SRC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(<img\b[^>]*?\bsrc\s*=\s*")([^"]+)(")"#).unwrap());
 static SCHEME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.-]*:").unwrap());
-
-fn dir(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(d, _)| d)
-}
-
-/// Joins `href` onto folder `base`, folding `.` and `..`. None if it leaves the root.
-fn join(base: &str, href: &str) -> Option<String> {
-    let mut parts: Vec<&str> = base.split('/').filter(|p| !p.is_empty()).collect();
-    for part in href.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            p => parts.push(p),
-        }
-    }
-    Some(parts.join("/"))
-}
 
 /// The path from folder `from` to file `to`, both root-relative.
 fn relative(from: &str, to: &str) -> String {
@@ -59,13 +42,13 @@ fn retarget(
     };
     let encoded = path.contains("%20");
     let decoded = path.replace("%20", " ");
-    let old_abs = join(dir(old_note), &decoded)?;
+    let old_abs = join(parent_dir(old_note), &decoded)?;
     let new_abs = match moved(&old_abs) {
         Some(to) => to,
         None if exists(&old_abs) => old_abs,
         None => return None,
     };
-    let mut rel = relative(dir(new_note), &new_abs);
+    let mut rel = relative(parent_dir(new_note), &new_abs);
     if rel == decoded {
         return None;
     }

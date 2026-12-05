@@ -33,6 +33,28 @@ pub fn relative(root: &Path, path: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
+/// Returns the folder part of folder-relative `path`, "" at the root.
+pub fn parent_dir(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// Joins `href` onto folder `base` and folds `.` and `..`; an `href` starting
+/// with `/` starts at the root. None when it leaves the root.
+pub fn join(base: &str, href: &str) -> Option<String> {
+    let mut parts: Vec<&str> =
+        if href.starts_with('/') { Vec::new() } else { base.split('/').filter(|p| !p.is_empty()).collect() };
+    for part in href.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 pub fn is_note(rel: &str) -> bool {
     rel.ends_with(".md")
 }
@@ -102,5 +124,14 @@ mod tests {
         assert!(is_ignored(".git/config"));
         assert!(is_ignored("a/.obsidian/x.md"));
         assert!(!is_ignored("notes/c.md"));
+    }
+
+    #[test]
+    fn join_folds_dots_and_stays_inside() {
+        assert_eq!(join("a/b", "../c.png").as_deref(), Some("a/c.png"));
+        assert_eq!(join("a", "/img/x.png").as_deref(), Some("img/x.png"));
+        assert_eq!(join("", "../x.png"), None);
+        assert_eq!(parent_dir("a/b/c.md"), "a/b");
+        assert_eq!(parent_dir("c.md"), "");
     }
 }

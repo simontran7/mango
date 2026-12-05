@@ -8,6 +8,7 @@ mod history;
 mod index;
 #[cfg(target_os = "macos")]
 mod macos;
+mod open_folder;
 mod relink;
 mod search;
 mod state;
