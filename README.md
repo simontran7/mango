@@ -1,4 +1,4 @@
-# Poutine
+# Mango
 
 A desktop app for writing notes in a folder of Markdown files, built with Tauri: the interface in `frontend/` (TypeScript, Vite, CodeMirror) and the native side in `backend/` (Rust).
 
@@ -28,4 +28,39 @@ This opens the app and reloads it as the code changes. Keep the terminal open; c
 npm run tauri build
 ```
 
-The first build takes a few minutes. It produces `backend/target/release/bundle/macos/Poutine.app`: drag it into `/Applications` and open it like any other app. Rebuild after making changes to pick them up.
+The first build takes a few minutes. It produces `backend/target/release/bundle/macos/Mango.app`: drag it into `/Applications` and open it like any other app. Rebuild after making changes to pick them up.
+
+## Code layout
+
+```
+frontend/
+  main.ts            startup: wires the parts below together
+  util.ts            small shared helpers (paths, $, platform)
+  api.ts             typed wrappers around the backend's commands
+  app/               the app's behavior
+    session.ts       the open folder and note, saving, editor hooks
+    mainPane.ts      which pane shows: editor, PDF, or welcome
+    header.ts        breadcrumbs and status
+    pdfPane.ts       the PDF viewer pane
+    treeActions.ts   what the file tree's actions do
+    search.ts        ⌘P switcher and ⌘⇧F search
+    toggles.ts       reading mode, outline, sidebar
+    shortcuts.ts     keyboard shortcuts and header buttons
+    attachments.ts   pasted, dropped and picked files
+  editor/            the CodeMirror editor
+    setup.ts         assembles the extensions for a note
+    livePreview.ts   renders markdown in place (Obsidian-style)
+    widgets/         what the preview draws: math, images, tables, diagrams…
+    details.ts       <details> toggle state
+    formatting.ts, slashCommands.ts, events.ts, renumber.ts, …
+  ui/                self-contained interface pieces
+    tree.ts          the file tree
+    outline.ts, palette.ts, pdfView.ts, contextMenu.ts, fileIcons.ts
+  styles/            theme, layout, sidebar, editor, panels
+backend/src/
+  lib.rs             registers the commands
+  commands/          what the frontend can call: open, notes, files, tools
+  state.rs           the open folder shared by every command
+  watch.rs           loading a folder and following changes on disk
+  index.rs, folder.rs, relink.rs, search.rs
+```

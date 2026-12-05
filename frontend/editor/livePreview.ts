@@ -3,12 +3,16 @@
 // rendered unless the selection touches it, and then it shows its source.
 
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { Compartment, EditorState, Facet, type Range, StateEffect, StateField } from "@codemirror/state";
+import { type EditorState, type Range, type SelectionRange, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import {
   BulletWidget,
+  bulletIndentEm,
   bulletPrefixEm,
+  bulletCenterEm,
+  CHECKBOX_EM,
+  ListIndentWidget,
   CalloutLabelWidget,
   CheckboxWidget,
   CodeLangWidget,
@@ -17,81 +21,22 @@ import {
   MathWidget,
   MermaidWidget,
   TableWidget,
+  ParenWidget,
   PdfEmbedWidget,
-  TikzWidget,
   ToggleWidget,
-  toggleDetails,
 } from "./widgets";
-
-/** Reading mode: everything renders, whatever the selection, and the note is read-only. */
-const readingFacet = Facet.define<boolean, boolean>({ combine: (values) => values.some(Boolean) });
-export const readingMode = new Compartment();
-export const readingExtension = (on: boolean) =>
-  on ? [readingFacet.of(true), EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
-
-/** Tells the field to rebuild, e.g. after notes appear and links resolve differently. */
-export const refreshPreview = StateEffect.define<null>();
-
-export { toggleDetails };
-
-/**
- * Line starts of the `<details>` blocks the user opened; the rest show closed,
- * as a Notion toggle does. Positions follow edits.
- */
-const openDetails = StateField.define<ReadonlySet<number>>({
-  create: () => new Set(),
-  update(open, tr) {
-    let next = open;
-    if (tr.docChanged && open.size) next = new Set([...open].map((p) => tr.changes.mapPos(p)));
-    for (const e of tr.effects) {
-      if (!e.is(toggleDetails)) continue;
-      const set = new Set(next);
-      if (set.has(e.value)) set.delete(e.value);
-      else set.add(e.value);
-      next = set;
-    }
-    // A cursor that enters a toggle's body keeps it open, so it doesn't fold
-    // away under you when you move back to the title.
-    if (tr.selection) {
-      const summary = enclosingSummary(tr.state, tr.state.selection.main.head);
-      if (summary !== null && !next.has(summary)) next = new Set(next).add(summary);
-    }
-    return next;
-  },
-});
-
-/** Start of the `<summary>` line of the toggle whose body holds `pos`, or null. */
-export function enclosingSummary(state: EditorState, pos: number): number | null {
-  const doc = state.doc;
-  const here = doc.lineAt(pos).number;
-  for (let n = here - 1, depth = 0; n >= 1 && n > here - 400; n--) {
-    const text = doc.line(n).text;
-    if (/^\s*<\/details>/i.test(text)) depth++;
-    else if (/<summary>.*<\/summary>/i.test(text)) {
-      const opener = /<details\b/i.test(text) || (n > 1 && /^\s*<details\b/i.test(doc.line(n - 1).text));
-      if (!opener) continue;
-      if (depth === 0) return doc.line(n).from;
-      depth--;
-    }
-  }
-  return null;
-}
-
-/** End of the line holding the `</details>` that closes a block opened before `from`, or null. */
-function detailsEnd(state: EditorState, from: number): number | null {
-  const doc = state.doc;
-  let depth = 1;
-  for (let n = doc.lineAt(from).number + 1; n <= doc.lines; n++) {
-    const line = doc.line(n);
-    if (/^\s*<details\b/i.test(line.text)) depth++;
-    else if (/^\s*<\/details>/i.test(line.text) && --depth === 0) return line.to;
-  }
-  return null;
-}
+import { detailsEnd, openDetails, toggleDetails } from "./details";
+import { filesChanged, isBrokenLink } from "./knownFiles";
+import { readingFacet } from "./reading";
+import { htmlAttr, notePath } from "./widgets/base";
 
 const CALLOUT = /^(\s*>\s?)\[!(\w+)\][+-]?/;
-/** Callout kinds drawn as LaTeX-style boxes with a title bar, as on the old site. */
-const ENVIRONMENTS = new Set(["definition"]);
+/**
+ * GitHub's alert kinds, drawn as tinted callouts with an icon. Any other kind
+ * (definition, proposition, example, remark…) is a LaTeX-style box titled
+ * with its name, as on the old site; see .cm-env for the colors.
+ */
+const ALERTS = new Set(["note", "tip", "important", "warning", "caution"]);
 
 /** "**Cache line** (CL) is…" names a definition "Cache line", like the old site did. */
 function definedTerm(body: string): string {
@@ -101,10 +46,26 @@ function definedTerm(body: string): string {
 const hidden = Decoration.replace({});
 const hiddenLines = Decoration.replace({ block: true });
 
-/** An attribute's value in an HTML tag, entities left as written. */
-const attr = (tag: string, name: string) =>
-  new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag)?.slice(1).find((v) => v !== undefined) ?? "";
 const IMG_TAG = /^\s*<img\b[^>]*>\s*$/i;
+
+/**
+ * Indent guides for a list line at nesting `level`: a faint vertical line under
+ * each ancestor's bullet, drawn as background layers so wrapped lines continue it.
+ */
+function listGuides(level: number): string[] {
+  if (level < 2) return [];
+  const depths = Array.from({ length: level - 1 }, (_, i) => i);
+  const layer = "linear-gradient(var(--list-guide), var(--list-guide))";
+  // Inside a toggle's body the toggle's own guide stays as the first layer, and
+  // the list's guides shift right with the body's indent (see editor.css).
+  return [
+    `background-image: var(--toggle-guide, none), ${depths.map(() => layer).join(", ")}`,
+    // Each 1px guide is centered under its bullet, so it starts half a pixel left of the middle.
+    `background-position: var(--toggle-guide-at, 0 0), ${depths.map((d) => `calc(6px + var(--toggle-indent, 0em) + ${bulletCenterEm(d + 1)}em - 0.5px) 0`).join(", ")}`,
+    `background-size: 1px 100%, ${depths.map(() => "1px 100%").join(", ")}`,
+    "background-repeat: no-repeat",
+  ];
+}
 
 function build(state: EditorState): DecorationSet {
   const doc = state.doc;
@@ -121,11 +82,21 @@ function build(state: EditorState): DecorationSet {
   const opened = state.field(openDetails, false) ?? new Set<number>();
 
   const reading = state.facet(readingFacet);
-  const touches = (from: number, to: number) => !reading && ranges.some((r) => r.from <= to && r.to >= from);
+  // Only a cursor or a one-line selection shows the source under it: a drag
+  // across lines revealing `**` or `#` would shift the text under the mouse.
+  const oneLine = (r: SelectionRange) => r.empty || doc.lineAt(r.from).number === doc.lineAt(r.to).number;
+  const touches = (from: number, to: number) => !reading && ranges.some((r) => oneLine(r) && r.from <= to && r.to >= from);
   const lineStart = (pos: number) => doc.lineAt(pos).from;
   const lineEnd = (pos: number) => doc.lineAt(pos).to;
   const touchesLines = (from: number, to: number) => touches(lineStart(from), lineEnd(to));
   const text = (from: number, to: number) => doc.sliceString(from, to);
+  /** `pos`, or one past it when a space follows (a marker's trailing space). */
+  const afterSpace = (pos: number) => (text(pos, pos + 1) === " " ? pos + 1 : pos);
+  /** True with the cursor inside a list line's marker, from..end (not just after it). */
+  // A cursor at a marker shows its source; a selection only when it lies inside
+  // the marker, so dragging across a list doesn't turn its bullets into dashes.
+  const markerRevealed = (from: number, end: number) =>
+    !reading && ranges.some((r) => (r.empty ? r.from < end && r.to >= from : r.from >= from && r.to <= end));
 
   const mark = (from: number, to: number, spec: Parameters<typeof Decoration.mark>[0]) => {
     if (from < to) marks.push(Decoration.mark(spec).range(from, to));
@@ -181,13 +152,17 @@ function build(state: EditorState): DecorationSet {
     const bodyTouched = bodyFirst <= bodyLast && touchesLines(doc.line(bodyFirst).from, doc.line(bodyLast).to);
     const isOpen = opened.has(line.from) || endLine === null || bodyTouched;
 
-    if (line.number > open.number) block(open.from, doc.line(line.number - 1).to, hiddenLines);
-    const tagFrom = line.number > open.number ? line.from + m.index : open.from;
+    // The chevron stands in for everything from `<details>` to the title, the
+    // line break included, so the toggle's first position is drawn where the
+    // chevron is (a selection over the whole toggle starts there, not on a
+    // hidden line with no place on screen).
+    const tagFrom = open.from;
     const titleFrom = line.from + m.index + "<summary>".length;
     const titleTo = titleFrom + m[1].length;
     replace(tagFrom, titleFrom, Decoration.replace({ widget: new ToggleWidget(isOpen) }));
     hide(titleTo, line.to);
-    lineClass(line.from, line.from, "cm-summary-line");
+    // The visual line starts at `<details>`, so its line decoration goes there.
+    lineClass(open.from, open.from, "cm-summary-line");
 
     if (!endLine) return;
     if (isOpen) {
@@ -237,15 +212,21 @@ function build(state: EditorState): DecorationSet {
             return;
           }
           const [open, close] = linkMarks;
+          const href = text(url.from, url.to);
           hide(from, open.to);
           hide(close.from, to);
-          mark(open.to, close.from, { class: "cm-link", attributes: { "data-href": text(url.from, url.to) } });
+          // A link to a file the folder doesn't have shows in red.
+          const broken = isBrokenLink(href, state.facet(notePath));
+          mark(open.to, close.from, {
+            class: broken ? "cm-link cm-link-broken" : "cm-link",
+            attributes: broken ? { "data-href": href, title: `No file at ${href}` } : { "data-href": href },
+          });
           return;
         }
 
         case "URL":
           if (node.parent?.name !== "Link" && node.parent?.name !== "Image") {
-            mark(from, to, { class: "cm-link", attributes: { "data-href": text(from, to) } });
+            mark(from, to, { class: "cm-link cm-url", attributes: { "data-href": text(from, to) } });
           }
           return;
 
@@ -293,12 +274,6 @@ function build(state: EditorState): DecorationSet {
           const fences = node.getChildren("CodeMark");
           const closed = fences.length > 1;
           const editing = touchesLines(from, to);
-          if (lang === "tikz" && code && closed && !editing) {
-            // Ends with a newline like comrak's code literal, so cache names match the old site's.
-            const source = `${text(code.from, code.to).replace(/^\s*>\s?/gm, "")}\n`;
-            block(from, to, Decoration.replace({ widget: new TikzWidget(source, boxClass(from, to)), block: true }));
-            return false;
-          }
           if (lang === "mermaid" && code && closed && !editing) {
             const source = text(code.from, code.to).replace(/^\s*>\s?/gm, "");
             block(from, to, Decoration.replace({ widget: new MermaidWidget(source, boxClass(from, to)), block: true }));
@@ -324,14 +299,20 @@ function build(state: EditorState): DecorationSet {
           return false;
         }
 
-        case "Table":
-          if (!touchesLines(from, to)) {
-            const source = text(lineStart(from), lineEnd(to));
-            block(from, to, Decoration.replace({ widget: new TableWidget(source, boxClass(from, to)), block: true }));
+        case "Table": {
+          const source = text(lineStart(from), lineEnd(to));
+          // Outside callouts a table stays drawn and is typed into cell by cell;
+          // its source shows only with the cursor inside it (from search, say).
+          const editable = !reading && !/^\s*>/.test(source);
+          const inside = (pos: number) => pos > lineStart(from) && pos < lineEnd(to);
+          const showSource = editable ? ranges.some((r) => inside(r.anchor) || inside(r.head)) : touchesLines(from, to);
+          if (!showSource) {
+            block(from, to, Decoration.replace({ widget: new TableWidget(source, boxClass(from, to), editable), block: true }));
             return false;
           }
           lineClass(from, to, "cm-table-source");
           return;
+        }
 
         case "HorizontalRule":
           if (!touchesLines(from, to)) replace(from, to, Decoration.replace({ widget: new HrWidget() }));
@@ -346,7 +327,7 @@ function build(state: EditorState): DecorationSet {
             return;
           }
           const kind = callout[2].toLowerCase();
-          const env = ENVIRONMENTS.has(kind);
+          const env = !ALERTS.has(kind);
           const cls = env ? `cm-env cm-env-${kind}` : `cm-callout cm-callout-${kind}`;
           box = { to, cls };
           lineClass(from, to, (n, f, l) =>
@@ -359,7 +340,13 @@ function build(state: EditorState): DecorationSet {
             if (title && text(end, end + 1) === " ") end++;
             const term = env && !title && kind === "definition" ? definedTerm(text(first.to, to)) : "";
             replace(at, end, Decoration.replace({ widget: new CalloutLabelWidget(kind, env, title !== "", term) }));
-            if (env && title) mark(end, first.to, { class: "cm-env-name" });
+            if (env && title) {
+              // Parentheses as widgets around the whole title, not CSS on its text:
+              // math in the title is its own widget and would split the text's span.
+              const titleEnd = first.from + first.text.trimEnd().length;
+              inlineReplaces.push(Decoration.widget({ widget: new ParenWidget("("), side: 1 }).range(end));
+              inlineReplaces.push(Decoration.widget({ widget: new ParenWidget(")"), side: 1 }).range(titleEnd));
+            }
           }
           return;
         }
@@ -372,30 +359,39 @@ function build(state: EditorState): DecorationSet {
 
         case "ListMark": {
           const line = doc.lineAt(from);
-          const task = node.nextSibling?.name === "Task";
-          const bullet = node.parent?.parent?.name === "BulletList";
-          if (node.parent?.parent?.name === "OrderedList") mark(from, to, { class: "cm-list-number" });
-          if (touches(line.from, line.to)) return;
-          if (task) hide(from, text(to, to + 1) === " " ? to + 1 : to);
-          else if (bullet) {
-            let level = 0;
-            // Depth counts numbered lists too, so a "-" under "1." indents.
-            for (let n: SyntaxNode | null = node; n; n = n.parent) if (n.name === "BulletList" || n.name === "OrderedList") level++;
-            const indent = text(line.from, from);
-            const end = text(to, to + 1) === " " ? to + 1 : to;
-            if (/^[ \t]*$/.test(indent)) {
-              // Replace indent, marker and space with one fixed-width bullet, and hang
-              // wrapped lines under the first word, as beamer's itemize does.
-              const em = bulletPrefixEm(level);
-              replace(line.from, end, Decoration.replace({ widget: new BulletWidget(level) }));
-              marks.push(
-                Decoration.line({ attributes: { style: `padding-left: calc(6px + ${em}em); text-indent: -${em}em` } }).range(line.from),
-              );
-            } else {
-              // Inside a callout the line starts with `> `; keep it simple there.
-              replace(from, end, Decoration.replace({ widget: new BulletWidget(1) }));
-            }
+          const parent = node.parent?.parent?.name;
+          const taskMarker = node.nextSibling?.name === "Task" ? node.nextSibling.firstChild : null;
+          if (parent === "OrderedList") mark(from, to, { class: "cm-list-number" });
+          let level = 0;
+          // Depth counts numbered lists too, so a "-" under "1." indents.
+          for (let n: SyntaxNode | null = node; n; n = n.parent) if (n.name === "BulletList" || n.name === "OrderedList") level++;
+          // Inside a callout the line starts with `> `; no indent or guides there.
+          const plain = /^[ \t]*$/.test(text(line.from, from));
+          const style = plain ? listGuides(level) : [];
+          const lineStyle = () => {
+            if (style.length) marks.push(Decoration.line({ attributes: { style: style.join("; ") } }).range(line.from));
+          };
+          const end = afterSpace(to);
+          const isTask = taskMarker?.name === "TaskMarker";
+          // Bullets and checkboxes stay drawn while typing on their line, so the
+          // text doesn't shift; the source shows only with the cursor in the marker.
+          if ((parent !== "BulletList" && !isTask) || markerRevealed(line.from, isTask ? afterSpace(taskMarker.to) : end)) {
+            lineStyle();
+            return;
           }
+          if (!plain) {
+            if (isTask) hide(from, end);
+            else replace(from, end, Decoration.replace({ widget: new BulletWidget(1) }));
+            return;
+          }
+          // Replace indent, marker and space with one fixed-width prefix, and hang
+          // wrapped lines under the first word, as beamer's itemize does.
+          const em = isTask ? bulletIndentEm(level) + CHECKBOX_EM : bulletPrefixEm(level);
+          const widget = isTask ? new ListIndentWidget(bulletIndentEm(level)) : new BulletWidget(level);
+          replace(line.from, end, Decoration.replace({ widget }));
+          // --toggle-indent: extra indent inside an open toggle's body (see editor.css).
+          style.push(`padding-left: calc(6px + var(--toggle-indent, 0em) + ${em}em)`, `text-indent: -${em}em`);
+          lineStyle();
           return;
         }
 
@@ -406,26 +402,37 @@ function build(state: EditorState): DecorationSet {
             return false;
           }
           // Summary and closing lines are drawn by the <details> line above.
+          // A summary on its own line is a DetailsSummary; its title's inline
+          // marks (bold, links) are drawn by the cases for them.
           if (/^\s*(<summary>|<\/details>)/i.test(html)) return false;
           if (touchesLines(from, to)) return false;
           if (IMG_TAG.test(html)) {
-            const alt = attr(html, "alt");
-            block(from, to, Decoration.replace({ widget: new ImageWidget(attr(html, "src"), alt, alt, attr(html, "width")), block: true }));
+            const alt = htmlAttr(html, "alt");
+            block(from, to, Decoration.replace({ widget: new ImageWidget(htmlAttr(html, "src"), alt, alt, htmlAttr(html, "width")), block: true }));
           }
           return false;
         }
+
+        // Comments stay visible (dimmed by the highlighter) while editing, and
+        // hide in reading mode, as rendered markdown hides them.
+        case "CommentBlock":
+          if (reading) block(from, to, hiddenLines);
+          return false;
+        case "Comment":
+          if (reading) hide(from, to);
+          return false;
 
         case "HTMLTag": {
           const html = text(from, to);
           if (!/^<img\b/i.test(html)) return false;
           const parent = node.parent;
           const alone = parent?.name === "Paragraph" && text(parent.from, parent.to).trim() === html.trim();
-          const alt = attr(html, "alt");
+          const alt = htmlAttr(html, "alt");
           if (alone && !touchesLines(from, to)) {
             // An image on its own line is a figure, captioned with its alt text.
-            block(from, to, Decoration.replace({ widget: new ImageWidget(attr(html, "src"), alt, alt, attr(html, "width")), block: true }));
+            block(from, to, Decoration.replace({ widget: new ImageWidget(htmlAttr(html, "src"), alt, alt, htmlAttr(html, "width")), block: true }));
           } else if (!alone && !touches(from, to)) {
-            replace(from, to, Decoration.replace({ widget: new ImageWidget(attr(html, "src"), alt, "", attr(html, "width")) }));
+            replace(from, to, Decoration.replace({ widget: new ImageWidget(htmlAttr(html, "src"), alt, "", htmlAttr(html, "width")) }));
           }
           return false;
         }
@@ -439,7 +446,7 @@ function build(state: EditorState): DecorationSet {
             const start = text(to, to + 1) === " " ? to + 1 : to;
             mark(start, lineEnd(from), { class: "cm-task-text" });
           }
-          if (!touches(from, to)) replace(from, to, Decoration.replace({ widget: new CheckboxWidget(checked) }));
+          if (!markerRevealed(lineStart(from), afterSpace(to))) replace(from, to, Decoration.replace({ widget: new CheckboxWidget(checked) }));
           return;
         }
       }
@@ -460,7 +467,7 @@ export const livePreview = StateField.define<DecorationSet>({
   create: build,
   update(decorations, tr) {
     const reparsed = syntaxTree(tr.state) !== syntaxTree(tr.startState);
-    if (tr.docChanged || tr.selection || reparsed || tr.reconfigured || tr.effects.some((e) => e.is(refreshPreview) || e.is(toggleDetails))) {
+    if (tr.docChanged || tr.selection || reparsed || tr.reconfigured || tr.effects.some((e) => e.is(toggleDetails) || e.is(filesChanged))) {
       return build(tr.state);
     }
     return decorations;

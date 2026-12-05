@@ -1,0 +1,134 @@
+/* Fonts, colors (light and dark) and the base reset. */
+
+/* Latin Modern Sans: the font of the beamer decks (lmodern + beamer's sans default). */
+@font-face { font-family: "Latin Modern Sans"; src: url("/fonts/lmsans10-regular.otf") format("opentype"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Latin Modern Sans"; src: url("/fonts/lmsans10-oblique.otf") format("opentype"); font-weight: 400; font-style: italic; }
+@font-face { font-family: "Latin Modern Sans"; src: url("/fonts/lmsans10-bold.otf") format("opentype"); font-weight: 700; font-style: normal; }
+@font-face { font-family: "Latin Modern Sans"; src: url("/fonts/lmsans10-boldoblique.otf") format("opentype"); font-weight: 700; font-style: italic; }
+/* Jost: the old site's sans, used for callout titles (NOTE, WARNING, …). */
+@font-face { font-family: "Jost"; src: url("/fonts/jost-normal-latin.woff2") format("woff2"); font-weight: 100 900; font-style: normal; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Jost"; src: url("/fonts/jost-normal-latin-ext.woff2") format("woff2"); font-weight: 100 900; font-style: normal; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+/* Code font carried over from the old field-notes site. */
+@font-face { font-family: "Cascadia Code"; src: url("/fonts/cascadia-code-normal-latin.woff2") format("woff2"); font-weight: 200 700; font-style: normal; }
+@font-face { font-family: "Cascadia Code"; src: url("/fonts/cascadia-code-italic-latin.woff2") format("woff2"); font-weight: 200 700; font-style: italic; }
+
+:root {
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, Cantarell, "Noto Sans", sans-serif;
+  --font-body: "Latin Modern Sans", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", ui-monospace, monospace;
+  --font-callout: "Jost", var(--font-ui);
+
+  --bg: #ffffff;
+  --bg-pane: #f6f6f6;
+  --bg-raised: #ffffff;
+  --bg-code: #fafafa;
+  --text: #222222;
+  --muted: #8a8a8a;
+  --border: #e4e4e4;
+  --list-guide: #dddddd;
+  --accent: #8a8f5c;
+  --accent-soft: rgba(138, 143, 92, 0.14);
+  --unresolved: #a0662a;
+  /* See-through: the selection layer sits above the text, which shows through it. */
+  --selection: rgba(138, 143, 92, 0.3);
+
+  --hl-keyword: #0033b3;
+  --hl-string: #067d17;
+  --hl-number: #1750eb;
+  --hl-comment: #8c8c8c;
+  --hl-function: #00627a;
+  --hl-type: #080808;
+  --hl-punct: #080808;
+
+  --heading: var(--text);
+  --warning-hl: #f5c542;
+  /* Links in the bullets' olive (the accent), fading lighter on hover as on willzahary.com. */
+  --link: var(--accent);
+  --link-hover: #b5b98c;
+  --inline-code-text: #222222;
+  --code-text: #080808;
+  --code-bg: transparent;
+  --hl-constant: #871094;
+  --hl-meta: #9e880d;
+
+  /* Old site: GitHub alert colors as RGB triples, and the titled boxes. */
+  --note: 9, 105, 218;
+  --tip: 26, 127, 55;
+  --important: 130, 80, 223;
+  --warning: 154, 103, 0;
+  --caution: 209, 36, 47;
+  --env-definition: #8a8f5c;
+  --env-definition-bg: #f3f4ec;
+  --env-title-text: #ffffff;
+
+  --code-border: #e4e4e4;
+  --code-pill-bg: #ebecf0;
+  --code-pill-text: #6c707e;
+  --code-copy: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e1e;
+    --bg-pane: #262626;
+    --bg-raised: #2a2a2a;
+    --bg-code: #2b2d30;
+    --text: #dadada;
+    --muted: #808080;
+    --border: #333333;
+    --list-guide: #3d3d3d;
+    --accent: #a9ae7a;
+    --accent-soft: rgba(169, 174, 122, 0.16);
+    --unresolved: #d39a5c;
+    --selection: rgba(169, 174, 122, 0.3);
+
+    --hl-keyword: #cf8e6d;
+    --hl-string: #6aab73;
+    --hl-number: #2aacb8;
+    --hl-comment: #7a7e85;
+    --hl-function: #56a8f5;
+    --hl-type: #bcbec4;
+    --hl-punct: #bcbec4;
+
+    --note: 68, 147, 248;
+    --tip: 63, 185, 80;
+    --important: 171, 125, 248;
+    --warning: 210, 153, 34;
+    --caution: 248, 81, 73;
+    --env-definition: #62664a;
+    --env-definition-bg: #25261f;
+    --env-title-text: #f3f1ee;
+
+    --link: var(--accent);
+    --link-hover: #cfd2a6;
+    --inline-code-text: #bcbec4;
+    --code-text: #bcbec4;
+    --code-bg: #1e1f22;
+    --hl-constant: #c77dbb;
+    --hl-meta: #b3ae60;
+    --code-border: #333333;
+    --code-pill-bg: #2b2d30;
+    --code-pill-text: #9da0a8;
+    --code-copy: var(--accent);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  overflow: hidden;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+[hidden] { display: none !important; }
+kbd {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-raised);
+}

@@ -83,7 +83,7 @@ fn decode(href: &str) -> String {
 fn prose_lines(content: &str) -> impl Iterator<Item = (usize, String)> + '_ {
     let mut fence: Option<String> = None;
     content.lines().enumerate().filter_map(move |(i, line)| {
-        let trimmed = line.trim_start_matches(|c| c == ' ' || c == '>').trim_start();
+        let trimmed = line.trim_start_matches([' ', '>']).trim_start();
         let marker: String = trimmed.chars().take_while(|&c| c == '`' || c == '~').collect();
         if marker.len() >= 3 {
             match &fence {

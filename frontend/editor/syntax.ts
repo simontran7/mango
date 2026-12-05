@@ -85,23 +85,63 @@ export const MathSyntax: MarkdownConfig = {
 };
 
 /**
- * `<details>`, `<summary>…</summary>` and `</details>` lines each parse as a
- * one-line HTMLBlock. CommonMark runs an HTML block on until a blank line, so
+ * `<details>` and `</details>` lines each parse as a one-line HTMLBlock, and a
+ * `<summary>…</summary>` line as a DetailsSummary. CommonMark runs an HTML block on until a blank line, so
  * without this a list right under `</summary>` would be swallowed as raw HTML.
  */
 const DETAILS_LINE = /^\s*(<details\b[^>]*>|<summary>.*<\/summary>|<\/details>)\s*$/i;
 
+/** A `<summary>` on its own line; its title parses as inline markdown, so it can be bold. */
+const SUMMARY_LINE = /^(\s*<summary>)(.*)<\/summary>\s*$/i;
+
 export const DetailsSyntax: MarkdownConfig = {
+  defineNodes: [{ name: "DetailsSummary", block: true }],
   parseBlock: [
     {
       name: "DetailsLine",
       before: "HTMLBlock",
       parse(cx, line) {
         if (!DETAILS_LINE.test(line.text)) return false;
-        cx.addElement(cx.elt("HTMLBlock", cx.lineStart, cx.lineStart + line.text.length));
+        const start = cx.lineStart;
+        const summary = SUMMARY_LINE.exec(line.text);
+        if (summary) {
+          const titleFrom = start + summary[1].length;
+          const titleTo = titleFrom + summary[2].length;
+          cx.addElement(
+            cx.elt("DetailsSummary", start, start + line.text.length, [
+              cx.elt("HTMLTag", start + summary[1].indexOf("<"), titleFrom),
+              ...cx.parser.parseInline(summary[2], titleFrom),
+              cx.elt("HTMLTag", titleTo, titleTo + "</summary>".length),
+            ]),
+          );
+          cx.nextLine();
+          return true;
+        }
+        cx.addElement(cx.elt("HTMLBlock", start, start + line.text.length));
         cx.nextLine();
         return true;
       },
+    },
+  ],
+};
+
+/**
+ * Only `#` makes a heading. A `-` or `=` line under text (a setext heading)
+ * would turn the line above into a heading while typing a bullet under it.
+ */
+export const NoSetextHeadings: MarkdownConfig = { remove: ["SetextHeading"] };
+
+/**
+ * A `- ` under a line of text starts a bullet right away, as in Obsidian.
+ * CommonMark lets only a non-empty item interrupt a paragraph, so the bullet
+ * would show only after its first word.
+ */
+export const EmptyBulletBreaks: MarkdownConfig = {
+  parseBlock: [
+    {
+      name: "EmptyBulletBreak",
+      parse: () => false,
+      endLeaf: (_cx, line) => /^[-*+][ \t]+$/.test(line.text.slice(line.pos)),
     },
   ],
 };

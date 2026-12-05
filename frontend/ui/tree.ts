@@ -4,7 +4,8 @@
 
 import type { NoteMeta, Tree } from "../api";
 import { openMenu } from "./contextMenu";
-import { iconFor } from "./fileIcons";
+import { collect } from "./finderFiles";
+import { FOLDER_ICON, FOLDER_OPEN_ICON, folderColor, iconFor } from "./fileIcons";
 
 export interface TreeHandlers {
   open(path: string): void;
@@ -20,7 +21,8 @@ export interface TreeHandlers {
   /** Opens a PDF in the main pane. */
   openPdf(path: string): void;
   /** Copies files dropped from Finder into folder `dir` ("" = root). */
-  importFiles(dir: string, files: { dir: string; file: File }[]): Promise<void>;
+  /** Copies files dropped from Finder, each into its folder ("" = root). */
+  importFiles(files: { dir: string; file: File }[]): Promise<void>;
 }
 
 interface Folder {
@@ -34,20 +36,6 @@ type Pending = { kind: "note" | "folder"; parent: string };
 const treeRoot = document.getElementById("tree")!;
 /** Per nesting level: about an icon's width, since no chevron marks the depth any more. */
 const INDENT_PX = 16;
-// Solid folder: a darker back with its tab, and a lighter front panel.
-const FOLDER_ICON = `<svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" opacity=".6" d="M1.5 4.6A2 2 0 0 1 3.5 2.6h2.4c.4 0 .8.16 1.1.44l1 .96h4.5a2 2 0 0 1 2 2V11.5a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2z"/><rect x="1.5" y="5.4" width="13" height="8.1" rx="2.2" fill="currentColor"/></svg>`;
-// The same folder open: back panel unchanged, front panel tilted open.
-const FOLDER_OPEN_ICON = `<svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" opacity=".6" d="M1.5 4.6A2 2 0 0 1 3.5 2.6h2.4c.4 0 .8.16 1.1.44l1 .96h4.5a2 2 0 0 1 2 2V7H5.2a2 2 0 0 0-1.9 1.4L1.5 13.2z"/><path fill="currentColor" d="M3.9 8.1A1.6 1.6 0 0 1 5.4 7h9.3a1 1 0 0 1 .95 1.3l-1.5 4.1a1.6 1.6 0 0 1-1.5 1.1H2.6a1 1 0 0 1-.95-1.3z"/></svg>`;
-
-/** Folder colors, muted to sit with the olive accent; each folder keeps one, picked from a hash of its path. */
-const FOLDER_COLORS = ["#8a8f5c", "#c0714f", "#5f7fa3", "#c9a44a", "#6f9a72", "#b97a8c", "#4f8f8a", "#9a8f7d"];
-
-function folderColor(path: string): string {
-  let h = 0;
-  for (const ch of path) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return FOLDER_COLORS[h % FOLDER_COLORS.length];
-}
-
 const openFolders = new Set<string>();
 let tree: Tree = { notes: [], folders: [], assets: [] };
 let current: string | null = null;
@@ -103,7 +91,8 @@ function row(depth: number, cls: string, label: string, title?: string, color?: 
   text.className = "tree-label";
   text.textContent = label;
   button.append(icon, text);
-  if (title) button.title = title;
+  // A tooltip that repeats the label only lingers over the editor (WebKit).
+  if (title && title !== label) button.title = title;
   return button;
 }
 
@@ -358,9 +347,14 @@ function render(): void {
   treeRoot.querySelector(".active")?.scrollIntoView({ block: "nearest" });
 }
 
-export function renderTree(next: Tree, open: string | null, on: TreeHandlers): void {
-  tree = next;
+/** Sets what the tree's actions do; called once at startup. */
+export function initTree(on: TreeHandlers): void {
   handlers = on;
+}
+
+/** Draws `next`, with `open` (the note or file shown) highlighted and revealed. */
+export function renderTree(next: Tree, open: string | null): void {
+  tree = next;
   if (open !== current && open) {
     // Reveal the open note, like VS Code's "auto reveal".
     const parts = open.split("/");
@@ -423,7 +417,7 @@ treeRoot.addEventListener("drop", (e) => {
   if (!dragging && entries.length) {
     const into = dropFolder((e.target as HTMLElement).closest<HTMLElement>(".tree-row"));
     if (into) openFolders.add(into);
-    void collect(entries, into).then((files) => handlers?.importFiles(into, files));
+    void collect(entries, into, (p) => tree.folders.includes(p)).then((files) => handlers?.importFiles(files));
     return;
   }
   const drag = dragging;
@@ -444,43 +438,3 @@ document.addEventListener("drop", (e) => {
   dragging = null;
   clearDropTarget();
 });
-
-/** A name not yet used in `dir`, so a dropped folder never merges into an existing one. */
-function freeFolderName(dir: string, name: string): string {
-  const taken = (n: string) => tree.folders.includes(dir ? `${dir}/${n}` : n);
-  let next = name;
-  for (let i = 2; taken(next); i++) next = `${name}-${i}`;
-  return next;
-}
-
-/** Every file in the dropped entries, walking into folders, each with the folder it goes in. */
-async function collect(entries: FileSystemEntry[], into: string): Promise<{ dir: string; file: File }[]> {
-  const out: { dir: string; file: File }[] = [];
-  const fileOf = (entry: FileSystemFileEntry) => new Promise<File>((resolve, reject) => entry.file(resolve, reject));
-  /** A folder's children; readEntries hands them over in batches until an empty one. */
-  const children = async (entry: FileSystemDirectoryEntry) => {
-    const reader = entry.createReader();
-    const all: FileSystemEntry[] = [];
-    for (;;) {
-      const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
-      if (!batch.length) return all;
-      all.push(...batch);
-    }
-  };
-  const walk = async (entry: FileSystemEntry, dir: string): Promise<void> => {
-    if (entry.name.startsWith(".")) return; // .DS_Store, .git and the like
-    if (entry.isFile) out.push({ dir, file: await fileOf(entry as FileSystemFileEntry) });
-    else if (entry.isDirectory) {
-      const sub = dir ? `${dir}/${entry.name}` : entry.name;
-      for (const child of await children(entry as FileSystemDirectoryEntry)) await walk(child, sub);
-    }
-  };
-  for (const entry of entries) {
-    if (entry.isDirectory) {
-      const name = freeFolderName(into, entry.name);
-      const top = into ? `${into}/${name}` : name;
-      for (const child of await children(entry as FileSystemDirectoryEntry)) await walk(child, top);
-    } else await walk(entry, into);
-  }
-  return out;
-}

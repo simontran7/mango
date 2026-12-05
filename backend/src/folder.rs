@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 /// Folders that never hold notes, besides hidden ones.
-const SKIPPED_DIRS: [&str; 3] = ["node_modules", "target", "tikz-cache"];
+const SKIPPED_DIRS: [&str; 2] = ["node_modules", "target"];
 
 /// Joins a folder-relative path onto the root, refusing absolute paths and
 /// any `..`, so a note can't read or write outside its folder.
@@ -101,7 +101,6 @@ mod tests {
     fn hidden_and_build_folders_are_ignored() {
         assert!(is_ignored(".git/config"));
         assert!(is_ignored("a/.obsidian/x.md"));
-        assert!(is_ignored("tikz-cache/abc.svg"));
         assert!(!is_ignored("notes/c.md"));
     }
 }

@@ -1,0 +1,188 @@
+/* The app shell: title bar, panes, note header, buttons, and the editor row with its outline. */
+
+/* Layout */
+#app {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  height: calc(100vh - var(--titlebar-h));
+}
+:root { --titlebar-h: 38px; }
+/* The title bar the app draws under macOS's window buttons (left). */
+#titlebar {
+  height: var(--titlebar-h);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 80px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-pane);
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* VS Code's "command center": the folder's name in a search box. */
+#command-center {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(480px, 100%);
+  height: 26px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+#command-center:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); color: var(--text); }
+#command-center-label { flex: 1; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#command-center kbd { font-size: 11px; padding: 0 5px; color: var(--muted); }
+#sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-pane);
+}
+#sidebar { border-right: 1px solid var(--border); }
+/* Like a native sidebar: clicks select rows, never text. The name box stays editable. */
+#sidebar, #note-header, .context-menu { -webkit-user-select: none; user-select: none; }
+#sidebar input { -webkit-user-select: text; user-select: text; }
+/* The hidden sidebar leaves the grid, so #main takes the only column. */
+#app.sidebar-hidden { grid-template-columns: minmax(0, 1fr); }
+#app.sidebar-hidden #sidebar { display: none; }
+#sidebar-toggle { display: flex; padding: 3px; margin-left: -4px; border-radius: 4px; color: var(--muted); flex-shrink: 0; }
+#main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+@media (max-width: 800px) {
+  #app { grid-template-columns: 200px minmax(0, 1fr); }
+}
+
+.pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  flex-shrink: 0;
+  font-weight: 400;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+}
+#folder-name {
+  min-width: 0;
+  padding: 2px 4px;
+  margin-left: -4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+#folder-name:hover { background: var(--accent-soft); }
+#note-path { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden; font-size: 15px; }
+.crumb { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.crumb svg, .crumb-sep svg { flex-shrink: 0; }
+.crumb.current { color: var(--text); flex-shrink: 0; }
+.crumb-sep { display: inline-flex; flex-shrink: 0; opacity: 0.8; }
+.sidebar-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 8px 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  text-align: left;
+}
+.sidebar-search { font-size: 15px; }
+.sidebar-search:hover { color: var(--text); background: var(--accent-soft); }
+/* Unsaved edits: a small dot after the open note's name. */
+#note-path.edited .crumb.current::after { content: ""; width: 6px; height: 6px; margin-left: 2px; border-radius: 50%; background: var(--muted); }
+/* Transient messages ("Moved to the Trash", errors) float at the bottom, then fade. */
+#toast {
+  position: fixed; left: 50%; bottom: 24px; z-index: 50;
+  max-width: min(560px, calc(100vw - 48px)); padding: 8px 14px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg-raised); color: var(--text);
+  font: 13px var(--font-ui); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+  opacity: 0; transform: translate(-50%, 8px); pointer-events: none;
+  transition: opacity 0.15s ease-out, transform 0.15s ease-out;
+}
+#toast.visible { opacity: 1; transform: translate(-50%, 0); }
+#toast { display: flex; align-items: center; gap: 8px; --toast-c: var(--note); }
+#toast[data-kind="success"] { --toast-c: var(--tip); }
+#toast[data-kind="warning"] { --toast-c: var(--warning); }
+#toast[data-kind="error"] { --toast-c: var(--caution); }
+.toast-icon { display: flex; flex-shrink: 0; color: rgb(var(--toast-c)); }
+/* The toast ignores the mouse except for its button. */
+.toast-action {
+  margin-left: 4px; padding: 2px 8px; border-radius: 4px; pointer-events: auto;
+  color: var(--accent); font: 600 13px var(--font-ui);
+}
+.toast-action:hover { background: var(--accent-soft); color: var(--link-hover); }
+/* Edit / read toggle: shows the current mode's icon, like Obsidian. */
+#mode-toggle { display: flex; padding: 3px; margin-right: -4px; border-radius: 4px; color: var(--muted); flex-shrink: 0; }
+#mode-toggle .icon-read, #mode-toggle.reading .icon-edit { display: none; }
+#mode-toggle.reading .icon-read { display: block; }
+.icon-button:hover, .text-button:hover { color: var(--text); background: var(--accent-soft); }
+.text-button { padding: 4px 6px; border-radius: 4px; color: var(--muted); }
+.primary-button {
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+/* The editor and, beside it, the outline panel. */
+#editor-row { display: flex; flex: 1; min-height: 0; }
+#editor-row #editor { flex: 1; min-width: 0; }
+#editor[hidden] + #outline { display: none; }
+#outline {
+  width: 220px;
+  flex-shrink: 0;
+  overflow: auto;
+  padding: 12px 8px 24px 0;
+  border-left: 1px solid var(--border);
+  background: var(--bg-pane);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.outline-title { padding: 4px 12px 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.outline-empty { padding: 4px 12px; color: var(--muted); }
+.outline-item {
+  display: block;
+  width: 100%;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  padding-right: 8px;
+  border-radius: 0 6px 6px 0;
+  text-align: left;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-left: 2px solid transparent;
+}
+.outline-item:hover { color: var(--text); background: var(--accent-soft); }
+.outline-item.current { color: var(--text); border-left-color: var(--accent); }
+#outline-toggle { display: flex; padding: 3px; border-radius: 4px; color: var(--muted); flex-shrink: 0; }
+#outline-toggle.active { color: var(--accent); }
+
+/* Motion, quick and slight (as in Linear and Things): side panels slide in,
+   main views fade in. Off when the system asks for reduced motion. */
+@keyframes slide-in-right { from { opacity: 0; transform: translateX(12px); } }
+@keyframes fade-in { from { opacity: 0; } }
+#outline, .history-panel { animation: slide-in-right 0.14s ease-out; }
+#history-text, #welcome { animation: fade-in 0.14s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
