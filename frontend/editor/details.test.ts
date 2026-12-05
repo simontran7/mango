@@ -1,6 +1,6 @@
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
 import { describe, expect, test } from "vitest";
-import { cursorOutOfTags, detailsBindings, openDetails, repairToggles, toggleDetails, visibleRange, wholeToggleSelection } from "./details";
+import { atomicTags, detailsBindings, keepTags, openDetails, toggleDetails, visibleRange, wholeToggleSelection } from "./details";
 
 /**
  * A document written with `|` for the cursor, or `[` and `]` around a
@@ -14,7 +14,7 @@ function editor(text: string, open: string[] = []) {
   let state = EditorState.create({
     doc: plain,
     selection: EditorSelection.single(anchor, head),
-    extensions: [openDetails, wholeToggleSelection, cursorOutOfTags, repairToggles],
+    extensions: [openDetails, wholeToggleSelection, keepTags],
   });
   const effects = open.map((title) => toggleDetails.of(state.doc.lineAt(plain.indexOf(`<summary>${title}`)).from));
   if (effects.length) state = state.update({ effects }).state;
@@ -148,31 +148,58 @@ describe("selection", () => {
   });
 });
 
-describe("cursor", () => {
-  test("never rests inside a toggle's hidden tags", () => {
-    const e = editor(`x\n${toggle("Title", "body")}`);
-    const doc = e.view.state.doc.toString();
-    for (const at of [doc.indexOf("<details>") + 3, doc.indexOf("<summary>"), doc.indexOf("<summary>") + 8]) {
-      e.apply({ selection: EditorSelection.cursor(at) });
-      expect(e.text).toBe(`x\n<details>\n<summary>|Title</summary>\nbody\n</details>`);
-    }
-    e.apply({ selection: EditorSelection.cursor(doc.indexOf("<details>")) });
-    expect(e.view.state.selection.main.head).toBe(doc.indexOf("<details>"));
+describe("hidden tags", () => {
+  /** The atomic ranges of `doc`'s toggles, as the text each covers. */
+  const atoms = (e: ReturnType<typeof editor>) => {
+    const state = e.view.state;
+    const out: string[] = [];
+    for (let it = atomicTags(state, 0, state.doc.length).iter(); it.value; it.next()) out.push(state.doc.sliceString(it.from, it.to));
+    return out;
+  };
+
+  test("the cursor steps over an open toggle's tags and line breaks", () => {
+    expect(atoms(editor(`x\n${toggle("Title", "body")}\nafter`, ["Title"]))).toEqual(["<details>\n<summary>", "</summary>\n", "\n</details>\n"]);
+  });
+
+  test("and over a closed toggle's whole body", () => {
+    expect(atoms(editor(`${toggle("Title", "body")}\nafter`))).toEqual(["<details>\n<summary>", "</summary>\nbody\n</details>\n"]);
   });
 });
 
-describe("repair", () => {
-  test("deleting from above into a toggle's body drops its leftover tags", () => {
-    const e = editor(`before\n${toggle("T", "one\ntwo")}`);
+describe("deleting part of a toggle", () => {
+  const del = (e: ReturnType<typeof editor>, from: string, to: string, userEvent = "delete") => {
     const doc = e.view.state.doc.toString();
-    e.apply({ changes: { from: 3, to: doc.indexOf("two") }, userEvent: "delete" });
-    expect(e.view.state.doc.toString()).toBe("beftwo");
+    e.apply({ changes: { from: doc.indexOf(from), to: doc.indexOf(to) }, userEvent });
+    return e.view.state.doc.toString();
+  };
+
+  test("from above into its body keeps its tags", () => {
+    expect(del(editor(`before\n${toggle("T", "one\ntwo")}`), "ore", "two")).toBe(`bef\n<details>\n<summary></summary>\ntwo\n</details>`);
   });
 
-  test("deleting from a body past the toggle's end puts </details> back", () => {
-    const e = editor(`${toggle("T", "one")}\nafter`, ["T"]);
+  test("from its body past its end keeps </details> on its own line", () => {
+    expect(del(editor(`${toggle("T", "one")}\nafter`, ["T"]), "ne", "ter")).toBe(`<details>\n<summary>T</summary>\no\n</details>\nter`);
+  });
+
+  test("Delete at the title's end takes nothing", () => {
+    const text = toggle("Title", "body");
+    expect(del(editor(text, ["Title"]), "</summary>", "body")).toBe(text);
+  });
+
+  test("typing over the whole title or a body line still works", () => {
+    const e = editor(toggle("Title", "body"), ["Title"]);
     const doc = e.view.state.doc.toString();
-    e.apply({ changes: { from: doc.indexOf("ne"), to: doc.indexOf("ter") }, userEvent: "delete" });
-    expect(e.view.state.doc.toString()).toBe(`<details>\n<summary>T</summary>\noter\n</details>`);
+    e.apply({ changes: { from: doc.indexOf("Title"), to: doc.indexOf("Title") + 5, insert: "New" }, userEvent: "input" });
+    const now = e.view.state.doc.toString();
+    e.apply({ changes: { from: now.indexOf("body"), to: now.indexOf("body") + 4, insert: "b" }, userEvent: "input" });
+    expect(e.view.state.doc.toString()).toBe(toggle("New", "b"));
+  });
+
+  test("over the whole toggle takes it", () => {
+    expect(del(editor(`a\n${toggle("T", "one")}\nb`), "<details>", "b")).toBe("a\nb");
+  });
+
+  test("undo and the editor's own changes pass untouched", () => {
+    expect(del(editor(`${toggle("T", "one")}`), "<summary>", "one", "undo")).toBe("<details>\none\n</details>");
   });
 });

@@ -245,7 +245,7 @@ async function restoreChosen(): Promise<void> {
     await api.keepVersion(open.path);
     closeHistory();
     // An ordinary edit: ⌘Z takes it back, and it saves like typing does.
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: chosen.text } });
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: chosen.text }, filter: false });
     setStatus(`Restored the version from ${stamp(chosen.savedAt)}`, "success");
   } catch (error) {
     reportError(error);

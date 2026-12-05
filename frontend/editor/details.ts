@@ -1,8 +1,24 @@
 // `<details>` toggles, edited like Notion's: which are open, where each one's
 // tags and title sit, and the keys and edits that keep the hidden tags whole.
+//
+// The hidden tags are atomic, so the cursor steps over them, and protected by
+// a change filter, so a delete that takes part of a toggle leaves its tags.
+// Structural edits (unwrap, leave, join) are explicit commands.
 
-import { Annotation, EditorSelection, EditorState, type Line, type SelectionRange, StateEffect, StateField } from "@codemirror/state";
-import { type EditorView, type KeyBinding, keymap } from "@codemirror/view";
+import {
+  Annotation,
+  EditorSelection,
+  EditorState,
+  type Extension,
+  type Line,
+  Prec,
+  RangeSet,
+  RangeValue,
+  type SelectionRange,
+  StateEffect,
+  StateField,
+} from "@codemirror/state";
+import { EditorView, type KeyBinding, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
 /** Opens or closes the `<details>` block whose `<summary>` line starts at this position. */
 export const toggleDetails = StateEffect.define<number>();
@@ -145,7 +161,7 @@ export function detailsEnd(state: EditorState, from: number): number | null {
   return null;
 }
 
-/** Marks this file's own structural edits, which repairToggles leaves alone. */
+/** Marks this file's own structural edits, which `keepTags` leaves alone. */
 const ownEdit = Annotation.define<boolean>();
 
 /** Only markdown marks (`**`, `_`, `~~`, a backtick): hidden while not editing, so no visible width. */
@@ -200,7 +216,7 @@ function wholeToggles(state: EditorState, range: SelectionRange): SelectionRange
   // From above to a toggle's title: stopping at or before the title's start
   // (none of it picked) ends before the toggle, so a delete leaves it whole. A
   // closed toggle whose title is all picked goes whole, its body out of sight.
-  // Anything else stays exact, and repairToggles fixes the tags on delete.
+  // Anything else stays exact, and `keepTags` keeps the tags on delete.
   const t = whole ? null : Toggle.at(state, to);
   if (t?.end != null && from < t.from) {
     const line = doc.lineAt(to);
@@ -237,65 +253,103 @@ export const wholeToggleSelection = EditorState.transactionFilter.of((tr) => {
   return [tr, { selection: EditorSelection.create(ranges, tr.selection.mainIndex), sequential: true }];
 });
 
-/**
- * A cursor never rests inside a toggle's hidden `<details>` and `<summary>`
- * tags, where typing would break them: it moves to the title's start.
- */
-export const cursorOutOfTags = EditorState.transactionFilter.of((tr) => {
-  const main = tr.selection?.main;
-  if (!main?.empty) return tr;
-  const toggle = Toggle.taggedAt(tr.state, main.head);
-  if (!toggle || main.head <= toggle.from || main.head >= toggle.title.from) return tr;
-  return [tr, { selection: EditorSelection.cursor(toggle.title.from), sequential: true }];
-});
+/** The toggles with a title line between `from` and `to`. */
+function togglesIn(state: EditorState, from: number, to: number): Toggle[] {
+  const doc = state.doc;
+  const out: Toggle[] = [];
+  for (let n = doc.lineAt(from).number, last = doc.lineAt(to).number; n <= last; n++) {
+    const toggle = Toggle.titledOn(state, doc.line(n));
+    if (toggle) out.push(toggle);
+  }
+  return out;
+}
 
 /**
- * Keeps toggles whole when a delete (or typing over a selection) takes part
- * of one, as a selection follows the mouse exactly. A toggle whose start went
- * loses its leftover tags and becomes plain text; one whose end went gets its
- * `</details>` back after the joined line; a title whose `</summary>` went
- * gets it back, the rest of the joined line starting the body.
+ * Where a toggle's hidden text sits, each range with the line break that joins
+ * it to the text the user sees: the `<details>` line and `<summary>` tag
+ * before the title, the `</summary>` tag after it, and the `</details>` line
+ * (when closed, the whole body with it). `edges` widens the first range back
+ * over the line break before `<details>`, which only a delete can take.
  */
-export const repairToggles = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || tr.annotation(ownEdit)) return tr;
-  if (!tr.isUserEvent("input") && !tr.isUserEvent("delete") && !tr.isUserEvent("move")) return tr;
-  const state = tr.startState;
+function hiddenRanges(state: EditorState, toggle: Toggle, edges: boolean): [number, number][] {
   const doc = state.doc;
-  const dels: { from: number; to: number }[] = [];
-  const ins: { from: number; insert: string }[] = [];
-  tr.changes.iterChangedRanges((fromA, toA) => {
-    if (fromA === toA) return;
-    // Toggles the range enters from above: drop what's left of their tags.
-    for (let t = Toggle.at(state, toA); t?.end != null && t.from >= fromA && toA < t.end; t = t.parent(state)) {
-      const { line, tag, to } = t.title;
-      const close = doc.lineAt(t.end);
-      for (const [a, b] of [
-        [t.from, line.from === t.from ? tag : line.from],
-        [tag, tag + "<summary>".length],
-        [to, to + "</summary>".length],
-        [close.from - 1, close.to],
-      ]) {
-        if (b > toA) dels.push({ from: Math.max(a, toA), to: b });
+  const { from, title } = toggle;
+  const after = (pos: number) => Math.min(pos + 1, doc.length);
+  const opener: [number, number] = [edges ? Math.max(0, from - 1) : from, title.from];
+  if (toggle.end === null) return [opener, [title.to, title.line.to]];
+  const close = doc.lineAt(toggle.end);
+  if (!toggle.isOpen(state) && !edges) return [opener, [title.to, after(close.to)]];
+  return [opener, [title.to, after(title.line.to)], [close.from - 1, after(close.to)]];
+}
+
+class Hidden extends RangeValue {}
+const hidden = new Hidden();
+
+/** The hidden toggle text between `from` and `to`, for `EditorView.atomicRanges`. */
+export function atomicTags(state: EditorState, from: number, to: number): RangeSet<Hidden> {
+  const ranges = togglesIn(state, from, to)
+    .flatMap((t) => hiddenRanges(state, t, false))
+    .filter(([a, b]) => a < b)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return RangeSet.of(ranges.map(([a, b]) => hidden.range(a, b)), true);
+}
+
+/** Keeps the hidden tags of the toggles on screen atomic, so the cursor steps over them. */
+const atomicTagsPlugin = ViewPlugin.fromClass(
+  class {
+    ranges: RangeSet<Hidden>;
+    constructor(view: EditorView) {
+      this.ranges = this.build(view);
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.viewportChanged || update.selectionSet || update.transactions.some((tr) => tr.effects.length)) {
+        this.ranges = this.build(update.view);
       }
     }
-    // A title cut into: its `</summary>` goes back. Toggles the range leaves
-    // through their end: their `</details>` goes back after the joined line.
-    const at = tr.changes.mapPos(toA, 1);
-    const lineEnd = tr.newDoc.lineAt(at).to;
-    const inner = Toggle.at(state, fromA);
-    if (inner && inner.title.line.from === doc.lineAt(fromA).from && fromA >= inner.title.from && toA > inner.title.to) {
-      ins.push({ from: at, insert: "</summary>\n" });
+    build(view: EditorView) {
+      const { from, to } = view.viewport;
+      // A toggle that starts above the viewport still has its title found:
+      // titles are at most two lines below `<details>`.
+      return atomicTags(view.state, view.state.doc.lineAt(from).from, to);
     }
-    for (let t = inner; t?.end != null && t.from < fromA && toA > doc.lineAt(t.end).from; t = t.parent(state)) {
-      ins.push({ from: lineEnd, insert: "\n</details>" });
+  },
+  { provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.ranges ?? RangeSet.empty) },
+);
+
+/**
+ * Returns the ranges a change must leave alone so no toggle loses part of its
+ * tags: the hidden text of every toggle a deletion takes part of. A deletion
+ * over a whole toggle (tags included) takes it, as cutting it should.
+ */
+export function protectedTags(state: EditorState, deletions: [number, number][]): number[] {
+  const out: number[] = [];
+  const seen = new Set<number>();
+  for (const [fromA, toA] of deletions) {
+    for (const pos of [fromA, toA]) {
+      for (let t = Toggle.at(state, pos); t?.end != null; t = t.parent(state)) {
+        if (seen.has(t.from)) continue;
+        seen.add(t.from);
+        if (fromA <= t.from && t.end <= toA) continue;
+        for (const [a, b] of hiddenRanges(state, t, true)) out.push(a, b);
+      }
     }
+  }
+  return out;
+}
+
+/**
+ * Typing, deleting, pasting and dragging leave toggles' hidden tags whole.
+ * Undo, redo, file reloads and this file's own commands pass untouched.
+ */
+export const keepTags = EditorState.changeFilter.of((tr) => {
+  if (tr.annotation(ownEdit) || !(tr.isUserEvent("input") || tr.isUserEvent("delete") || tr.isUserEvent("move"))) return true;
+  const deletions: [number, number][] = [];
+  tr.changes.iterChangedRanges((fromA, toA) => {
+    if (fromA < toA) deletions.push([fromA, toA]);
   });
-  if (!dels.length && !ins.length) return tr;
-  const changes = [
-    ...dels.map((d) => ({ from: tr.changes.mapPos(d.from, 1), to: tr.changes.mapPos(d.to, -1) })).filter((d) => d.from < d.to),
-    ...ins,
-  ];
-  return [tr, { changes, sequential: true }];
+  if (!deletions.length) return true;
+  const ranges = protectedTags(tr.startState, deletions);
+  return ranges.length ? ranges : true;
 });
 
 /**
@@ -475,4 +529,8 @@ export const detailsBindings: KeyBinding[] = [
   },
 ];
 
-export const detailsKeymap = keymap.of(detailsBindings);
+/**
+ * Everything toggles need in the editor. The keys come before the markdown
+ * keymap (Enter continuing a list, say); outside a toggle they pass.
+ */
+export const toggles: Extension = [Prec.highest(keymap.of(detailsBindings)), wholeToggleSelection, atomicTagsPlugin, keepTags];

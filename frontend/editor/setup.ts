@@ -8,7 +8,7 @@ import { languages } from "@codemirror/language-data";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap } from "@codemirror/view";
-import { cursorOutOfTags, detailsKeymap, repairToggles, wholeToggleSelection } from "./details";
+import { toggles } from "./details";
 import { editorEvents } from "./events";
 import { findWidget } from "./findWidget";
 import { formattingKeymap } from "./formatting";
@@ -49,10 +49,7 @@ export function createState(doc: string, path: string, hooks: EditorHooks, readi
       highlightSelectionMatches(),
       findWidget(),
       autocompletion({ override: [slashCommands(hooks)], icons: false }),
-      detailsKeymap,
-      wholeToggleSelection,
-      cursorOutOfTags,
-      repairToggles,
+      toggles,
       keymap.of(closeBracketsKeymap),
       formattingKeymap,
       tableKeymap,
