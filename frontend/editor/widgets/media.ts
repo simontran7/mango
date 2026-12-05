@@ -3,6 +3,7 @@
 import { EditorView, WidgetType } from "@codemirror/view";
 import { api } from "../../api";
 import { mountPdf, type PdfHandle } from "../../ui/pdfView";
+import { baseName } from "../../util";
 import { cssWidth, notePath, SourceWidget } from "./base";
 
 /**
@@ -192,7 +193,7 @@ export class PdfEmbedWidget extends WidgetType {
     const bar = document.createElement("div");
     bar.className = "cm-pdf-bar";
     const name = document.createElement("span");
-    name.textContent = decodeURI(file.slice(file.lastIndexOf("/") + 1));
+    name.textContent = decodeURI(baseName(file));
     const open = document.createElement("button");
     open.className = "text-button";
     open.textContent = "Open";

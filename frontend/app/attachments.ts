@@ -3,7 +3,7 @@
 // the markup to insert, or null when nothing was saved.
 
 import { api } from "../api";
-import { dirOf } from "../util";
+import { baseName, dirOf } from "../util";
 import { reportError } from "./header";
 
 /** `images/` beside `note`, where pasted and dropped images go. */
@@ -39,7 +39,7 @@ export async function saveDroppedFile(note: string, file: File): Promise<string 
     const url = encodeURI(rel);
     if (isImage) return imageTag(url);
     if (isPdf) return `![](${url})`;
-    return `[${rel.slice(rel.lastIndexOf("/") + 1).replace(/\.md$/i, "")}](${url})`;
+    return `[${baseName(rel).replace(/\.md$/i, "")}](${url})`;
   } catch (error) {
     reportError(error);
     return null;

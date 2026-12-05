@@ -3,7 +3,7 @@
 // that create items inline, inside the selected folder.
 
 import type { NoteMeta, Tree } from "../api";
-import { dirOf, shiftPath } from "../util";
+import { baseName, dirOf, shiftPath } from "../util";
 import { openMenu } from "./contextMenu";
 import { collect } from "./finderFiles";
 import { FOLDER_ICON, FOLDER_OPEN_ICON, folderColor, iconFor } from "./fileIcons";
@@ -45,7 +45,6 @@ const INDENT_PX = 16;
 /** A private drag type, not text/plain, which the editor would insert as text. */
 const DRAG_TYPE = "application/x-notes-path";
 
-const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const childPath = (parent: string, name: string) => (parent ? `${parent}/${name}` : name);
 const indent = (depth: number) => `${8 + depth * INDENT_PX}px`;
 

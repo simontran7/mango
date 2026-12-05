@@ -8,8 +8,10 @@ export const $ = (id: string) => document.getElementById(id)!;
 
 /** A note's path without `.md`. */
 export const bare = (path: string) => path.replace(/\.md$/, "");
+/** The last part of a path: a file or folder name. */
+export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 /** A note's file name without `.md`. */
-export const stem = (path: string) => bare(path).slice(path.lastIndexOf("/") + 1);
+export const stem = (path: string) => bare(baseName(path));
 /** The folder part of a path ("" at the root). */
 export const dirOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
 

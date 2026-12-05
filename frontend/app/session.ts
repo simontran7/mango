@@ -10,7 +10,7 @@ import { filesChanged, setKnownFiles } from "../editor/knownFiles";
 import { createState, type EditorHooks } from "../editor/setup";
 import { createOutline } from "../ui/outline";
 import { fileTree } from "../ui/tree";
-import { $, bare, dirOf, joinPath, MOD, shiftPath } from "../util";
+import { $, bare, baseName, dirOf, joinPath, MOD, shiftPath } from "../util";
 import { pickImage, saveDroppedFile, savePastedImage } from "./attachments";
 import { reportError, setBreadcrumbs, setEdited, setStatus } from "./header";
 import { setFolderOpen, showEditor } from "./mainPane";
@@ -216,7 +216,7 @@ async function undoDelete(afterRestore?: () => unknown): Promise<void> {
     if (!restored) return;
     await refreshTree();
     await afterRestore?.();
-    setStatus(`Restored ${restored.slice(restored.lastIndexOf("/") + 1)}`, "success");
+    setStatus(`Restored ${baseName(restored)}`, "success");
   } catch (error) {
     reportError(error);
   }

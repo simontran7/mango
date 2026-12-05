@@ -22,6 +22,13 @@ npm run tauri dev
 
 This opens the app and reloads it as the code changes. Keep the terminal open; closing the window or pressing Ctrl+C stops it.
 
+## Test
+
+```sh
+npm test                          # editor behavior (vitest)
+cargo test --manifest-path backend/Cargo.toml
+```
+
 ## Build the app
 
 ```sh
@@ -51,7 +58,7 @@ frontend/
     setup.ts         assembles the extensions for a note
     livePreview.ts   renders markdown in place (Obsidian-style)
     widgets/         what the preview draws: math, images, tables, diagrams…
-    details.ts       <details> toggle state
+    details.ts       <details> toggles: state, keys, and the Toggle class
     formatting.ts, slashCommands.ts, events.ts, renumber.ts, …
   ui/                self-contained interface pieces
     tree.ts          the file tree
@@ -60,7 +67,8 @@ frontend/
 backend/src/
   lib.rs             registers the commands
   commands/          what the frontend can call: open, notes, files, tools
-  state.rs           the open folder shared by every command
-  watch.rs           loading a folder and following changes on disk
-  index.rs, folder.rs, relink.rs, search.rs
+  open_folder.rs     the open folder: notes, files, versions, outside changes
+  state.rs           the lock around the open folder
+  watch.rs           opening a folder and watching it for changes on disk
+  index.rs, history.rs, folder.rs, relink.rs, search.rs
 ```
