@@ -17,6 +17,7 @@ import {
   type SelectionRange,
   StateEffect,
   StateField,
+  type TransactionSpec,
 } from "@codemirror/state";
 import { EditorView, type KeyBinding, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
@@ -322,7 +323,7 @@ const atomicTagsPlugin = ViewPlugin.fromClass(
  * over a whole toggle (tags included) takes it, as cutting it should.
  */
 export function protectedTags(state: EditorState, deletions: [number, number][]): number[] {
-  const out: number[] = [];
+  const out: [number, number][] = [];
   const seen = new Set<number>();
   for (const [fromA, toA] of deletions) {
     for (const pos of [fromA, toA]) {
@@ -330,23 +331,31 @@ export function protectedTags(state: EditorState, deletions: [number, number][])
         if (seen.has(t.from)) continue;
         seen.add(t.from);
         if (fromA <= t.from && t.end <= toA) continue;
-        for (const [a, b] of hiddenRanges(state, t, true)) out.push(a, b);
+        out.push(...hiddenRanges(state, t, true));
       }
     }
   }
-  return out;
+  // The change filter reads them in document order.
+  return out.sort((a, b) => a[0] - b[0]).flat();
 }
 
 /**
  * Typing, deleting, pasting and dragging leave toggles' hidden tags whole.
  * Undo, redo, file reloads and this file's own commands pass untouched.
  */
-export const keepTags = EditorState.changeFilter.of((tr) => {
+const keepTags = EditorState.changeFilter.of((tr) => {
   if (tr.annotation(ownEdit) || !(tr.isUserEvent("input") || tr.isUserEvent("delete") || tr.isUserEvent("move"))) return true;
   const deletions: [number, number][] = [];
-  tr.changes.iterChangedRanges((fromA, toA) => {
+  // A title is one line: a paste with line breaks can't go into one (Enter splits it instead).
+  let breaksTitle = false;
+  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
     if (fromA < toA) deletions.push([fromA, toA]);
+    if (inserted.lines > 1) {
+      const title = Toggle.taggedAt(tr.startState, fromA)?.title;
+      if (title && title.from <= fromA && fromA <= title.to) breaksTitle = true;
+    }
   });
+  if (breaksTitle) return false;
   if (!deletions.length) return true;
   const ranges = protectedTags(tr.startState, deletions);
   return ranges.length ? ranges : true;
@@ -478,6 +487,9 @@ function splitTitle(view: EditorView, head: number): boolean {
  */
 function backspace(view: EditorView, head: number): boolean {
   const doc = view.state.doc;
+  // At a toggle's start (drawn where its title starts), it acts as at the title.
+  const at = Toggle.taggedAt(view.state, head);
+  if (at && head === at.from) return unwrapToggle(view, at.title.line, at.title.from);
   const line = doc.lineAt(head);
   if (unwrapToggle(view, line, head)) return true;
   if (CLOSING.test(line.text) && head > line.from && line.number > 1) {
@@ -530,7 +542,48 @@ export const detailsBindings: KeyBinding[] = [
 ];
 
 /**
+ * Returns where typing `text` over `from`..`to` goes instead, when that is at a
+ * toggle's start (the cursor sits there after Home on its title): onto the
+ * title's start, so nothing lands before `<details>`. Null to type as usual.
+ */
+export function redirectTyping(state: EditorState, from: number, to: number, text: string): TransactionSpec | null {
+  if (from !== to) return null;
+  const toggle = Toggle.taggedAt(state, from);
+  if (!toggle || from !== toggle.from || from === toggle.title.from) return null;
+  const at = toggle.title.from;
+  return { changes: { from: at, insert: text }, selection: EditorSelection.cursor(at + text.length), userEvent: "input.type" };
+}
+
+/**
+ * A paste or drop at a toggle's start goes where typing would (see
+ * `redirectTyping`), or before the toggle when it is whole lines.
+ */
+const pasteAtToggleStart = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !(tr.isUserEvent("input.paste") || tr.isUserEvent("input.drop"))) return tr;
+  let moved: TransactionSpec | null = null;
+  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    const text = inserted.toString();
+    if (moved || fromA !== toA || text.endsWith("\n")) return;
+    const toggle = Toggle.taggedAt(tr.startState, fromA);
+    if (!toggle || fromA !== toggle.from) return;
+    moved = text.includes("\n")
+      ? { changes: { from: fromA, insert: `${text}\n` }, selection: EditorSelection.cursor(fromA + text.length) }
+      : redirectTyping(tr.startState, fromA, toA, text);
+  });
+  return moved ? [{ ...(moved as TransactionSpec), userEvent: "input.paste" }] : tr;
+});
+
+const typing = EditorView.inputHandler.of((view, from, to, text) => {
+  const spec = redirectTyping(view.state, from, to, text);
+  if (spec) view.dispatch(spec);
+  return spec !== null;
+});
+
+/**
  * Everything toggles need in the editor. The keys come before the markdown
  * keymap (Enter continuing a list, say); outside a toggle they pass.
  */
-export const toggles: Extension = [Prec.highest(keymap.of(detailsBindings)), wholeToggleSelection, atomicTagsPlugin, keepTags];
+/** The filters that keep toggles whole, without the keys and view parts; for tests. */
+export const toggleFilters: Extension = [wholeToggleSelection, keepTags, pasteAtToggleStart];
+
+export const toggles: Extension = [Prec.highest(keymap.of(detailsBindings)), toggleFilters, atomicTagsPlugin, typing];

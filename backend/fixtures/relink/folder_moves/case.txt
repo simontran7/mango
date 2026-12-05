@@ -1,0 +1,5 @@
+note index.md => index.md
+move old name/p.md => new/p.md
+move old name/pic.png => new/pic.png
+exists old name/p.md
+exists old name/pic.png

@@ -1,6 +1,6 @@
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
 import { describe, expect, test } from "vitest";
-import { atomicTags, detailsBindings, keepTags, openDetails, toggleDetails, visibleRange, wholeToggleSelection } from "./details";
+import { atomicTags, detailsBindings, openDetails, redirectTyping, toggleDetails, toggleFilters, visibleRange } from "./details";
 
 /**
  * A document written with `|` for the cursor, or `[` and `]` around a
@@ -14,7 +14,7 @@ function editor(text: string, open: string[] = []) {
   let state = EditorState.create({
     doc: plain,
     selection: EditorSelection.single(anchor, head),
-    extensions: [openDetails, wholeToggleSelection, keepTags],
+    extensions: [openDetails, toggleFilters],
   });
   const effects = open.map((title) => toggleDetails.of(state.doc.lineAt(plain.indexOf(`<summary>${title}`)).from));
   if (effects.length) state = state.update({ effects }).state;
@@ -116,6 +116,12 @@ describe("Backspace", () => {
   test("elsewhere is left to the editor", () => {
     expect(editor(`<details>\n<summary>T</summary>\nbo|dy\n</details>`).press("Backspace")).toBe(false);
   });
+
+  test("at a toggle's start right after another toggle unwraps it", () => {
+    const e = editor(`${toggle("A", "a")}\n|${toggle("B", "b")}`);
+    expect(e.press("Backspace")).toBe(true);
+    expect(e.text).toBe(`${toggle("A", "a")}\n|B\nb`);
+  });
 });
 
 describe("Delete", () => {
@@ -201,5 +207,27 @@ describe("deleting part of a toggle", () => {
 
   test("undo and the editor's own changes pass untouched", () => {
     expect(del(editor(`${toggle("T", "one")}`), "<summary>", "one", "undo")).toBe("<details>\none\n</details>");
+  });
+});
+
+describe("typing and pasting at a toggle's start", () => {
+  test("typing goes onto the title", () => {
+    const e = editor(`x\n|${toggle("Title", "body")}`);
+    const at = e.view.state.selection.main.head;
+    e.apply(redirectTyping(e.view.state, at, at, "New ")!);
+    expect(e.text).toBe(`x\n<details>\n<summary>New |Title</summary>\nbody\n</details>`);
+  });
+
+  test("pasted lines go before the toggle", () => {
+    const e = editor(`x\n${toggle("T", "b")}`);
+    e.apply({ changes: { from: 2, insert: "one\ntwo" }, userEvent: "input.paste" });
+    expect(e.view.state.doc.toString()).toBe(`x\none\ntwo\n${toggle("T", "b")}`);
+  });
+
+  test("a line break can't be pasted into a title", () => {
+    const e = editor(toggle("Title", "b"));
+    const doc = e.view.state.doc.toString();
+    e.apply({ changes: { from: doc.indexOf("tle"), insert: "a\nb" }, userEvent: "input.paste" });
+    expect(e.view.state.doc.toString()).toBe(doc);
   });
 });

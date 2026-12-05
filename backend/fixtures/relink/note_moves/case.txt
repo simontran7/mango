@@ -1,0 +1,4 @@
+note notes/a.md => notes/deep/a.md
+move notes/a.md => notes/deep/a.md
+exists notes/b.md
+exists img/x.png

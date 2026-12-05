@@ -182,4 +182,32 @@ mod tests {
         let out = run("[n](my%20note.md)\n", "a.md", "a.md", &[("my note.md", "d/my note.md")], &[]);
         assert_eq!(out.as_deref(), Some("[n](d/my%20note.md)\n"));
     }
+
+    /// Runs each case under `fixtures/relink`: `case.txt` names the note
+    /// (`note old => new`), the files that moved (`move old => new`) and the
+    /// files that existed (`exists path`); `input.md` rewritten must equal `expected.md`.
+    #[test]
+    fn golden_fixtures() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/relink");
+        let mut cases: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        cases.sort();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let read = |name: &str| std::fs::read_to_string(case.join(name)).unwrap();
+            let (mut note, mut moved, mut exists) = (None, std::collections::HashMap::new(), std::collections::HashSet::new());
+            for line in read("case.txt").lines() {
+                let (kind, rest) = line.split_once(' ').unwrap();
+                match (kind, rest.split_once(" => ")) {
+                    ("note", Some((old, new))) => note = Some((old.to_string(), new.to_string())),
+                    ("move", Some((old, new))) => drop(moved.insert(old.to_string(), new.to_string())),
+                    ("exists", None) => drop(exists.insert(rest.to_string())),
+                    _ => panic!("bad line in {case:?}: {line}"),
+                }
+            }
+            let (old, new) = note.unwrap();
+            let input = read("input.md");
+            let output = rewrite(&input, &old, &new, &|p| moved.get(p).cloned(), &|p| exists.contains(p)).unwrap_or(input);
+            assert_eq!(output, read("expected.md"), "case {case:?}");
+        }
+    }
 }

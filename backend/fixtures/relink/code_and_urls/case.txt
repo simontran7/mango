@@ -1,0 +1,3 @@
+note a.md => a.md
+move b.md => c/b.md
+exists b.md
