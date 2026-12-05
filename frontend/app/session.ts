@@ -8,6 +8,7 @@ import { api, CONFLICT, type FolderChange, type NoteMeta, type Tree } from "../a
 import { readingExtension, readingMode } from "../editor/reading";
 import { filesChanged, setKnownFiles } from "../editor/knownFiles";
 import { createState, type EditorHooks } from "../editor/setup";
+import { commitTableEdits } from "../editor/widgets/table";
 import { createOutline } from "../ui/outline";
 import { fileTree } from "../ui/tree";
 import { $, bare, baseName, dirOf, joinPath, MOD, shiftPath } from "../util";
@@ -59,6 +60,7 @@ export function showFile(path: string | null): void {
 /** Saves the open note if it has edits; `force` overwrites a version changed on disk. */
 export function save(force = false): Promise<void> {
   window.clearTimeout(saveTimer);
+  commitTableEdits(view);
   if (!dirty || !current) return saving;
   const path = current;
   const content = view.state.doc.toString();

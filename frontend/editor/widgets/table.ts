@@ -1,14 +1,16 @@
 // Markdown tables, drawn as HTML tables with just enough inline markdown in
 // cells. Outside callouts the table stays drawn while you edit it, as in
 // Obsidian: each cell is typed into directly and shows its markdown while it
-// has focus, and every edit rewrites the table's source, aligned.
+// has focus. A cell's text goes into the document when you leave the cell,
+// as one change to that cell alone; the rest of the table keeps its spacing.
 
 import { redo, undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { api } from "../../api";
 import { openMenu } from "../../ui/contextMenu";
 import { MOD } from "../../util";
-import { columnCount, emptyRow, format, parseRows, type Table, tableAt } from "../tableModel";
+import { type ChangeSpec } from "@codemirror/state";
+import { columnCount, deleteRow, editColumn, format, insertRow, parseRows, setCell, type Table, tableAt } from "../tableModel";
 import { cssWidth, escapeHtml, htmlAttr, notePath, renderMath, SourceWidget } from "./base";
 
 /** Just enough inline markdown for table cells. Images get their URL later (see loadImages). */
@@ -157,7 +159,8 @@ class DrawnTable {
           const cell = this.cellAt(row, col);
           if (!cell) return;
           if (cell === focused) {
-            if (input!.value.trim() !== text) {
+            // Typing not yet committed stays, unless the cell's source itself changed (an undo, say).
+            if (old[row][col] !== text) {
               input!.value = text;
               this.focusCell(row, col, "end");
             }
@@ -213,9 +216,19 @@ class DrawnTable {
     return tableAt(this.view.state, this.view.posAtDOM(this.dom));
   }
 
-  /** Writes `t` back over the table's source, aligned. */
-  private write(t: Table): void {
-    this.view.dispatch({ changes: { from: t.from, to: t.to, insert: format(t).text }, userEvent: "input" });
+  private edit(changes: ChangeSpec): void {
+    this.view.dispatch({ changes, userEvent: "input" });
+  }
+
+  /** Puts the text typed into a cell's box into the document, if it changed. */
+  commit(input: HTMLInputElement): void {
+    const cell = input.closest<HTMLElement>("[data-row]");
+    const t = this.table();
+    if (!cell || !t) return;
+    const { row, col } = position(cell);
+    if (input.value === (this.cells[row]?.[col] ?? "")) return;
+    this.cells[row][col] = input.value;
+    this.edit(setCell(this.view.state, t, sourceRow(row), col, input.value));
   }
 
   private listen(): void {
@@ -233,22 +246,22 @@ class DrawnTable {
     });
     this.dom.addEventListener("focusout", (e) => {
       const input = inputOf(e);
-      if (input?.isConnected) this.blurCell(cellOf(input));
-    });
-    this.dom.addEventListener("input", (e) => {
-      const input = inputOf(e);
-      const t = this.table();
-      if (!input || !t) return;
-      const { row, col } = position(cellOf(input));
-      const cells = t.rows[sourceRow(row)];
-      while (cells.length <= col) cells.push("");
-      cells[col] = input.value;
-      this.write(t);
+      if (!input?.isConnected) return;
+      this.commit(input);
+      this.blurCell(cellOf(input));
     });
     this.dom.addEventListener("keydown", (e) => {
       const input = inputOf(e);
-      const t = input && this.table();
-      if (input && t) this.onKey(e, input, t, position(cellOf(input)));
+      if (!input) return;
+      // Keys that leave the cell, or change the table, take its text in first.
+      const collapsed = input.selectionStart === input.selectionEnd;
+      const leaving =
+        ["Tab", "Enter", "Escape", "ArrowUp", "ArrowDown"].includes(e.key) ||
+        (collapsed && e.key === "ArrowLeft" && input.selectionStart === 0) ||
+        (collapsed && e.key === "ArrowRight" && input.selectionEnd === input.value.length);
+      if (leaving) this.commit(input);
+      const t = this.table();
+      if (t) this.onKey(e, input, t, position(cellOf(input)));
     });
   }
 
@@ -271,32 +284,34 @@ class DrawnTable {
   /** A right-click menu to add or remove rows and columns around a cell, or the table. */
   private showMenu(e: MouseEvent, t: Table, { row, col }: { row: number; col: number }): void {
     const ncol = columnCount(t);
-    const edit = (change: () => void, focusRow: number, focusCol: number) => () => {
-      change();
-      this.write(t);
+    const edit = (changes: () => ChangeSpec, focusRow: number, focusCol: number) => () => {
+      this.edit(changes());
       this.focusCell(focusRow, focusCol, "start");
     };
-    const addColumn = (at: number) => {
-      t.rows.forEach((r, i) => {
+    const state = this.view.state;
+    /** Adds or deletes a column line by line, or rewrites the table when its rows aren't wrapped in pipes. */
+    const column = (at: number, kind: "insert" | "delete") => () => {
+      const lines = editColumn(state, t, at, kind);
+      if (lines) return lines;
+      for (const [i, r] of t.rows.entries()) {
         while (r.length < ncol) r.push(i === 1 ? "---" : "");
-        r.splice(at, 0, i === 1 ? "---" : "");
-      });
-      t.aligns.splice(at, 0, "");
-    };
-    const deleteColumn = () => {
-      for (const r of t.rows) r.splice(col, 1);
-      t.aligns.splice(col, 1);
+        if (kind === "insert") r.splice(at, 0, i === 1 ? "---" : "");
+        else r.splice(at, 1);
+      }
+      if (kind === "insert") t.aligns.splice(at, 0, "");
+      else t.aligns.splice(at, 1);
+      return { from: t.from, to: t.to, insert: format(t).text };
     };
     const items = [
       // The header row stays first, so nothing goes above it.
-      ...(row > 0 ? [{ label: "Add row above", run: edit(() => t.rows.splice(sourceRow(row), 0, emptyRow(t)), row, col) }] : []),
-      { label: "Add row below", run: edit(() => t.rows.splice(sourceRow(row + 1), 0, emptyRow(t)), row + 1, col) },
-      { label: "Add column left", run: edit(() => addColumn(col), row, col) },
-      { label: "Add column right", run: edit(() => addColumn(col + 1), row, col + 1) },
+      ...(row > 0 ? [{ label: "Add row above", run: edit(() => insertRow(state, t, sourceRow(row) - 1 === 1 ? 1 : sourceRow(row) - 1), row, col) }] : []),
+      { label: "Add row below", run: edit(() => insertRow(state, t, row === 0 ? 1 : sourceRow(row)), row + 1, col) },
+      { label: "Add column left", run: edit(column(col, "insert"), row, col) },
+      { label: "Add column right", run: edit(column(col + 1, "insert"), row, col + 1) },
       ...(row > 0
-        ? [{ label: "Delete row", danger: true, run: edit(() => t.rows.splice(sourceRow(row), 1), Math.max(0, Math.min(row, t.rows.length - 3)), col) }]
+        ? [{ label: "Delete row", danger: true, run: edit(() => deleteRow(state, t, sourceRow(row)), Math.max(0, Math.min(row, t.rows.length - 3)), col) }]
         : []),
-      ...(ncol > 1 ? [{ label: "Delete column", danger: true, run: edit(deleteColumn, row, Math.min(col, ncol - 2)) }] : []),
+      ...(ncol > 1 ? [{ label: "Delete column", danger: true, run: edit(column(col, "delete"), row, Math.min(col, ncol - 2)) }] : []),
       { label: "Delete table", danger: true, run: () => this.deleteTable(t) },
     ];
     openMenu(e, items);
@@ -322,8 +337,7 @@ class DrawnTable {
     const atEnd = collapsed && input.selectionEnd === input.value.length;
     /** Adds an empty row below shown row `after` and edits its cell in `focusCol`. */
     const addRow = (after: number, focusCol: number) => {
-      t.rows.splice(sourceRow(after + 1), 0, emptyRow(t)); // below the `---` row when after the header
-      this.write(t);
+      this.edit(insertRow(view.state, t, after === 0 ? 1 : sourceRow(after))); // below the `---` row when after the header
       this.focusCell(after + 1, focusCol, "start");
     };
     const go = (r: number, c: number, caret: Caret) => {
@@ -347,8 +361,7 @@ class DrawnTable {
       e.preventDefault();
       if (row === lastRow && row > 0 && this.cells[row].every((c) => !c.trim())) {
         // Enter on an empty last row drops it and leaves the table.
-        t.rows.pop();
-        this.write(t);
+        this.edit(deleteRow(view.state, t, sourceRow(row)));
         const after = tableAt(view.state, t.from);
         if (after) leave(view, after, 1);
       } else if (row === lastRow) addRow(row, col);
@@ -370,8 +383,10 @@ class DrawnTable {
     } else if (e.key === "Escape") {
       stop(() => leave(view, t, 1));
     } else if (mod && e.key.toLowerCase() === "z") {
-      // The editor's undo, not the text box's own.
-      stop(() => (e.shiftKey ? redo : undo)(view));
+      // Typing not yet in the document is dropped first; then the editor's undo, not the text box's own.
+      const committed = this.cells[row]?.[col] ?? "";
+      if (!e.shiftKey && input.value !== committed) stop(() => (input.value = committed));
+      else stop(() => (e.shiftKey ? redo : undo)(view));
     } else if (mod && (e.key === "b" || e.key === "i")) {
       // Bold and italic as markdown, like the editor's own keys.
       e.preventDefault();
@@ -395,6 +410,11 @@ export class TableWidget extends SourceWidget {
 
   eq(other: TableWidget): boolean {
     return other.source === this.source && other.cls === this.cls && other.editable === this.editable;
+  }
+
+  /** About a row's height per line, so the editor can lay out the table before it's drawn. */
+  get estimatedHeight(): number {
+    return 8 + 32 * (this.source.split("\n").length - 1);
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -457,3 +477,10 @@ export const enterTables = EditorView.updateListener.of((update) => {
     { once: true },
   );
 });
+
+/** Puts what's typed into a table cell of `view` into the document, so a save includes it. */
+export function commitTableEdits(view: EditorView): void {
+  const input = view.dom.querySelector<HTMLInputElement>(".cm-cell-input");
+  const dom = input?.closest<HTMLElement>(".cm-table");
+  if (input && dom) DrawnTable.of(dom)?.commit(input);
+}
