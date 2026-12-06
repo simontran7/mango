@@ -139,6 +139,11 @@
 .cm-missing-title { font-size: 13px; font-weight: 600; color: rgb(var(--caution)); }
 .cm-missing-path { font-family: var(--font-mono); font-size: 11.5px; color: rgba(var(--caution), 0.7); overflow-wrap: anywhere; }
 
+/* An image on its own line is a block widget, a direct child of the content.
+   Without alt text it has no caption and its element is a <span>: inline, it
+   would measure one text line tall while the picture is far taller, and every
+   click and arrow key below it would land lines off. */
+.cm-content > .cm-image { display: block; }
 .cm-image img { display: block; max-width: 100%; height: auto; margin: 0.6em auto; border-radius: 6px; }
 /* The frame holds the image and its resize handle, sized to the image. */
 .cm-image-frame { position: relative; display: inline-block; max-width: 100%; vertical-align: bottom; }
