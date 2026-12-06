@@ -22,6 +22,7 @@ import { slashCommands } from "./slashCommands";
 import { tableKeymap } from "./tables";
 import { DetailsSyntax, EmptyBulletBreaks, MathSyntax, NoSetextHeadings } from "./syntax";
 import { enterTables, notePath } from "./widgets";
+import { wholeMarks } from "./wholeMarks";
 
 export type { EditorHooks };
 
@@ -50,6 +51,7 @@ export function createState(doc: string, path: string, hooks: EditorHooks, readi
       findWidget(),
       autocompletion({ override: [slashCommands(hooks)], icons: false }),
       toggles,
+      wholeMarks,
       keymap.of(closeBracketsKeymap),
       formattingKeymap,
       tableKeymap,
