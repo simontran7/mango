@@ -608,6 +608,19 @@ const pasteIntoToggle = EditorState.transactionFilter.of((tr) => {
   };
 });
 
+/**
+ * Returns where block markup (a pasted image, say) put at `pos` goes, so it
+ * never lands inside a toggle's tags: above the toggle from its start, at the
+ * body's start from its title, or after it when it is closed.
+ */
+export function blockPosition(state: EditorState, pos: number): number {
+  const toggle = Toggle.taggedAt(state, pos);
+  if (!toggle || pos > toggle.title.to) return pos;
+  if (pos <= toggle.title.from) return toggle.from;
+  const after = toggle.end === null || toggle.isOpen(state) ? toggle.title.line.to : toggle.end;
+  return Math.min(after + 1, state.doc.length);
+}
+
 const typing = EditorView.inputHandler.of((view, from, to, text) => {
   const spec = redirectTyping(view.state, from, to, text);
   if (spec) view.dispatch(spec);

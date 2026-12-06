@@ -1,6 +1,6 @@
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
 import { describe, expect, test } from "vitest";
-import { atomicTags, detailsBindings, openDetails, redirectTyping, toggleDetails, toggleFilters, visibleRange } from "./details";
+import { atomicTags, blockPosition, detailsBindings, openDetails, redirectTyping, toggleDetails, toggleFilters, visibleRange } from "./details";
 
 /**
  * A document written with `|` for the cursor, or `[` and `]` around a
@@ -243,5 +243,24 @@ describe("typing and pasting at a toggle's start", () => {
     const doc = e.view.state.doc.toString();
     e.apply({ changes: { from: doc.indexOf("tle"), insert: "a\nb" }, userEvent: "input.type" });
     expect(e.view.state.doc.toString()).toBe(doc);
+  });
+});
+
+describe("block markup", () => {
+  const at = (doc: string, open: string[], mark: string) => {
+    const state = editor(doc, open).view.state;
+    return blockPosition(state, doc.indexOf(mark));
+  };
+
+  test("from a title goes to the body's start, or after a closed toggle", () => {
+    const doc = `${toggle("Title", "b")}\nafter`;
+    expect(at(doc, ["Title"], "tle")).toBe(doc.indexOf("b\n"));
+    expect(at(doc, [], "tle")).toBe(doc.indexOf("after"));
+  });
+
+  test("from a toggle's start goes above it", () => {
+    const doc = `x\n${toggle("Title", "b")}`;
+    expect(at(doc, [], "Title")).toBe(2);
+    expect(at(doc, [], "<details>")).toBe(2);
   });
 });

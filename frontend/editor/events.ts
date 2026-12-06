@@ -2,11 +2,12 @@
 // pasted images and files dropped from Finder are saved beside the note.
 
 import { EditorView } from "@codemirror/view";
+import { blockPosition } from "./details";
 import type { EditorHooks } from "./hooks";
 
 /** Inserts each piece of `markup` on its own line at `at` (so images render as blocks), cursor after. */
 function insertBlocks(view: EditorView, at: number, markup: string[]): void {
-  const pos = Math.min(at, view.state.doc.length);
+  const pos = blockPosition(view.state, Math.min(at, view.state.doc.length));
   const before = pos > view.state.doc.lineAt(pos).from ? "\n" : "";
   const insert = `${before}${markup.join("\n")}\n`;
   view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } });
@@ -30,7 +31,7 @@ export const editorEvents = (hooks: EditorHooks) =>
       const file = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
       if (!file) return false;
       event.preventDefault();
-      view.dispatch({ changes: { from: sel.from, to: sel.to } });
+      view.dispatch({ changes: { from: sel.from, to: sel.to }, userEvent: "delete" });
       void hooks.savePasted(file).then((markup) => markup && insertBlocks(view, sel.from, [markup]));
       return true;
     },
