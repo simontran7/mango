@@ -1,6 +1,6 @@
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
 import { describe, expect, test } from "vitest";
-import { atomicTags, blockPosition, detailsBindings, openDetails, redirectTyping, toggleDetails, toggleFilters, visibleRange } from "./details";
+import { atomicTags, blockPosition, detailsBindings, enclosingSummary, openDetails, Toggle, redirectTyping, toggleDetails, toggleFilters, visibleRange } from "./details";
 
 /**
  * A document written with `|` for the cursor, or `[` and `]` around a
@@ -268,5 +268,15 @@ describe("block markup", () => {
     const doc = `x\n${toggle("Title", "b")}`;
     expect(at(doc, [], "Title")).toBe(2);
     expect(at(doc, [], "<details>")).toBe(2);
+  });
+});
+
+describe("tables", () => {
+  test("a toggle inside a table row is not a toggle", () => {
+    const doc = "| a | <details><summary>Show</summary>x</details> |\n|---|---|\nafter";
+    // Built directly: `editor` would read the table's pipes as cursors.
+    const state = EditorState.create({ doc, extensions: [openDetails] });
+    expect(Toggle.taggedAt(state, doc.indexOf("Show"))).toBeNull();
+    expect(enclosingSummary(state, doc.indexOf("after"))).toBeNull();
   });
 });

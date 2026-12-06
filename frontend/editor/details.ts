@@ -93,7 +93,7 @@ export class Toggle {
     if (!title) return null;
     const doc = state.doc;
     let from: number;
-    if (/<details\b/i.test(line.text.slice(0, title.tag - line.from))) from = line.from;
+    if (/^\s*<details\b/i.test(line.text.slice(0, title.tag - line.from))) from = line.from;
     else if (line.number > 1 && /^\s*<details\b/i.test(doc.line(line.number - 1).text)) from = doc.line(line.number - 1).from;
     else return null;
     return new Toggle(from, title, detailsEnd(state, from));
@@ -142,7 +142,7 @@ export function enclosingSummary(state: EditorState, pos: number): number | null
     const text = doc.line(n).text;
     if (/^\s*<\/details>/i.test(text)) depth++;
     else if (/<summary>.*<\/summary>/i.test(text)) {
-      const opener = /<details\b/i.test(text) || (n > 1 && /^\s*<details\b/i.test(doc.line(n - 1).text));
+      const opener = /^\s*<details\b/i.test(text) || (n > 1 && /^\s*<details\b/i.test(doc.line(n - 1).text));
       if (!opener) continue;
       if (depth === 0) return doc.line(n).from;
       depth--;

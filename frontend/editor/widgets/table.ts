@@ -16,7 +16,7 @@ import { cssWidth, escapeHtml, htmlAttr, notePath, renderMath, SourceWidget } fr
 /** Just enough inline markdown for table cells. Images get their URL later (see loadImages). */
 function inline(text: string): string {
   // Code spans may use double backticks to hold a backtick: `` ` ``.
-  const parts = text.split(/(``.+?``|`[^`]+`|\$[^$\s][^$]*\$|<img\b[^>]*>|<br\s*\/?>)/i);
+  const parts = text.split(/(``.+?``|`[^`]+`|\$[^$\s][^$]*\$|<img\b[^>]*>|<br\s*\/?>|<\/?(?:details|summary)>)/i);
   return parts
     .map((part, i) => {
       if (i % 2 === 0) {
@@ -36,6 +36,8 @@ function inline(text: string): string {
       }
       // <br> is how Markdown tables put a line break in a cell.
       if (/^<br\b/i.test(part)) return "<br>";
+      // A toggle in a cell: <details><summary>Label</summary>…</details>, folded until clicked.
+      if (/^<\/?(details|summary)>$/i.test(part)) return part.toLowerCase();
       if (/^<img\b/i.test(part)) {
         // An HTML <img> in a cell: rebuilt from its attributes, never passed through raw.
         const width = htmlAttr(part, "width");
@@ -234,7 +236,18 @@ class DrawnTable {
   private listen(): void {
     const inputOf = (e: Event) => (e.target as HTMLElement).closest<HTMLInputElement>(".cm-cell-input");
     const cellOf = (el: HTMLElement) => el.closest<HTMLElement>("[data-row]")!;
+    // A toggle's label in a cell opens or closes it, without editing the cell.
+    const summaryOf = (e: Event) => (e.target as HTMLElement).closest("summary");
+    this.dom.addEventListener("click", (e) => {
+      const summary = summaryOf(e);
+      if (!summary) return;
+      e.preventDefault();
+      const details = summary.parentElement as HTMLDetailsElement;
+      details.open = !details.open;
+      this.view.requestMeasure();
+    });
     this.dom.addEventListener("mousedown", (e) => {
+      if (summaryOf(e)) return e.preventDefault();
       if (e.button !== 0 || inputOf(e)) return;
       e.preventDefault();
       this.onMouseDown(e);

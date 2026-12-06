@@ -346,6 +346,8 @@
 .cm-table code { font-family: var(--font-mono); font-size: 0.85em; }
 .cm-cell-image { display: block; max-width: 160px; max-height: 160px; border-radius: 4px; }
 .cm-table td { vertical-align: middle; }
+.cm-table summary { cursor: pointer; color: var(--accent); user-select: none; }
+.cm-table details[open] summary { margin-bottom: 0.3em; }
 .cm-table-source { font-family: var(--font-mono); font-size: 0.85em; }
 /* Rendered tables are typed into cell by cell; the focused cell shows its markdown. */
 .cm-table-edit td, .cm-table-edit th { cursor: text; }
