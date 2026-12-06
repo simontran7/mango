@@ -438,6 +438,12 @@ function walk(state: EditorState, layer: "block" | "inline", region: Span): Draw
           const isTask = taskMarker?.name === "TaskMarker";
           // Bullets and checkboxes stay drawn while typing on their line, so the
           // text doesn't shift; the source shows only with the cursor in the marker.
+          // A top-level numbered line hangs its wrapped text under its first word.
+          // Digits are 1ch wide in most fonts; the "." and space add about 0.6em.
+          if (parent === "OrderedList" && !isTask && plain && level === 1 && from === line.from) {
+            const hang = `(${to - from - 1}ch + 0.6em)`;
+            style.push(`padding-left: calc(6px + var(--toggle-indent, 0em) + ${hang})`, `text-indent: calc(-1 * ${hang})`);
+          }
           if ((parent !== "BulletList" && !isTask) || markerRevealed(line.from, isTask ? afterSpace(taskMarker.to) : end)) {
             lineStyle();
             return;
