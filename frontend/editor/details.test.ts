@@ -224,10 +224,24 @@ describe("typing and pasting at a toggle's start", () => {
     expect(e.view.state.doc.toString()).toBe(`x\none\ntwo\n${toggle("T", "b")}`);
   });
 
-  test("a line break can't be pasted into a title", () => {
+  test("lines pasted into an open title split it: the rest starts the body", () => {
+    const e = editor(toggle("Title", "b"), ["Title"]);
+    const doc = e.view.state.doc.toString();
+    e.apply({ changes: { from: doc.indexOf("tle"), insert: "a\nb\nc" }, userEvent: "input.paste" });
+    expect(e.text).toBe(`<details>\n<summary>Tia</summary>\nb\nc|tle\nb\n</details>`);
+  });
+
+  test("lines pasted into a closed title put the rest after the toggle", () => {
+    const e = editor(`${toggle("Title", "b")}\nafter`);
+    const doc = e.view.state.doc.toString();
+    e.apply({ changes: { from: doc.indexOf("Title") + 5, insert: "!\nnext" }, userEvent: "input.paste" });
+    expect(e.text).toBe(`${toggle("Title!", "b")}\nnext|\nafter`);
+  });
+
+  test("a typed line break still can't go into a title", () => {
     const e = editor(toggle("Title", "b"));
     const doc = e.view.state.doc.toString();
-    e.apply({ changes: { from: doc.indexOf("tle"), insert: "a\nb" }, userEvent: "input.paste" });
+    e.apply({ changes: { from: doc.indexOf("tle"), insert: "a\nb" }, userEvent: "input.type" });
     expect(e.view.state.doc.toString()).toBe(doc);
   });
 });

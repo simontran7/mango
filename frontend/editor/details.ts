@@ -7,6 +7,7 @@
 
 import {
   Annotation,
+  type ChangeSpec,
   EditorSelection,
   EditorState,
   type Extension,
@@ -346,11 +347,13 @@ export function protectedTags(state: EditorState, deletions: [number, number][])
 const keepTags = EditorState.changeFilter.of((tr) => {
   if (tr.annotation(ownEdit) || !(tr.isUserEvent("input") || tr.isUserEvent("delete") || tr.isUserEvent("move"))) return true;
   const deletions: [number, number][] = [];
-  // A title is one line: a paste with line breaks can't go into one (Enter splits it instead).
+  // A title is one line, so a line break can't go into one. Enter splits it
+  // instead, and a paste or drop is split the same way by `pasteIntoToggle`.
+  const splits = tr.isUserEvent("input.paste") || tr.isUserEvent("input.drop");
   let breaksTitle = false;
   tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
     if (fromA < toA) deletions.push([fromA, toA]);
-    if (inserted.lines > 1) {
+    if (inserted.lines > 1 && !splits) {
       const title = Toggle.taggedAt(tr.startState, fromA)?.title;
       if (title && title.from <= fromA && fromA <= title.to) breaksTitle = true;
     }
@@ -555,22 +558,54 @@ export function redirectTyping(state: EditorState, from: number, to: number, tex
 }
 
 /**
- * A paste or drop at a toggle's start goes where typing would (see
- * `redirectTyping`), or before the toggle when it is whole lines.
+ * Places a paste or drop at a toggle's start or in its title. At the start it
+ * goes where typing would (see `redirectTyping`), or before the toggle when it
+ * is whole lines. Lines pasted into a title split it as Enter does (see
+ * `splitTitle`): the first line joins the title, the rest start the body (or
+ * follow a closed toggle), and the title's text after the paste ends them.
  */
-const pasteAtToggleStart = EditorState.transactionFilter.of((tr) => {
+const pasteIntoToggle = EditorState.transactionFilter.of((tr) => {
   if (!tr.docChanged || !(tr.isUserEvent("input.paste") || tr.isUserEvent("input.drop"))) return tr;
-  let moved: TransactionSpec | null = null;
+  const state = tr.startState;
+  const changes: ChangeSpec[] = [];
+  let cursor: { at: number; back: number } | null = null;
+  let moved = false;
   tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
     const text = inserted.toString();
-    if (moved || fromA !== toA || text.endsWith("\n")) return;
-    const toggle = Toggle.taggedAt(tr.startState, fromA);
-    if (!toggle || fromA !== toggle.from) return;
-    moved = text.includes("\n")
-      ? { changes: { from: fromA, insert: `${text}\n` }, selection: EditorSelection.cursor(fromA + text.length) }
-      : redirectTyping(tr.startState, fromA, toA, text);
+    const toggle = Toggle.taggedAt(state, fromA);
+    if (toggle && fromA === toA && fromA === toggle.from && !text.endsWith("\n")) {
+      moved = true;
+      if (!text.includes("\n")) {
+        changes.push({ from: toggle.title.from, insert: text });
+        cursor = { at: toggle.title.from, back: 0 };
+      } else {
+        changes.push({ from: fromA, insert: `${text}\n` });
+        cursor = { at: fromA, back: 1 };
+      }
+      return;
+    }
+    const title = toggle?.title;
+    if (toggle && title && inserted.lines > 1 && title.from <= fromA && toA <= title.to) {
+      moved = true;
+      const first = inserted.line(1);
+      const tail = state.doc.sliceString(toA, title.to);
+      const at = toggle.end === null || toggle.isOpen(state) ? title.line.to : toggle.end;
+      changes.push({ from: fromA, to: title.to, insert: first.text }, { from: at, insert: `\n${inserted.sliceString(first.to + 1)}${tail}` });
+      cursor = { at, back: tail.length };
+      return;
+    }
+    changes.push({ from: fromA, to: toA, insert: inserted });
   });
-  return moved ? [{ ...(moved as TransactionSpec), userEvent: "input.paste" }] : tr;
+  if (!moved || !cursor) return tr;
+  const set = state.changes(changes);
+  const { at, back } = cursor as { at: number; back: number };
+  return {
+    changes: set,
+    selection: EditorSelection.cursor(set.mapPos(at, 1) - back),
+    scrollIntoView: true,
+    annotations: ownEdit.of(true),
+    userEvent: "input.paste",
+  };
 });
 
 const typing = EditorView.inputHandler.of((view, from, to, text) => {
@@ -584,6 +619,6 @@ const typing = EditorView.inputHandler.of((view, from, to, text) => {
  * keymap (Enter continuing a list, say); outside a toggle they pass.
  */
 /** The filters that keep toggles whole, without the keys and view parts; for tests. */
-export const toggleFilters: Extension = [wholeToggleSelection, keepTags, pasteAtToggleStart];
+export const toggleFilters: Extension = [wholeToggleSelection, keepTags, pasteIntoToggle];
 
 export const toggles: Extension = [Prec.highest(keymap.of(detailsBindings)), toggleFilters, atomicTagsPlugin, typing];
