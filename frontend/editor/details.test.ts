@@ -224,6 +224,12 @@ describe("typing and pasting at a toggle's start", () => {
     expect(e.view.state.doc.toString()).toBe(`x\none\ntwo\n${toggle("T", "b")}`);
   });
 
+  test("lines pasted at a title's start go before the toggle", () => {
+    const e = editor(`x\n${toggle("T", "b")}`);
+    e.apply({ changes: { from: e.view.state.doc.toString().indexOf("T<"), insert: "one\ntwo" }, userEvent: "input.paste" });
+    expect(e.view.state.doc.toString()).toBe(`x\none\ntwo\n${toggle("T", "b")}`);
+  });
+
   test("lines pasted into an open title split it: the rest starts the body", () => {
     const e = editor(toggle("Title", "b"), ["Title"]);
     const doc = e.view.state.doc.toString();

@@ -560,7 +560,7 @@ export function redirectTyping(state: EditorState, from: number, to: number, tex
 /**
  * Places a paste or drop at a toggle's start or in its title. At the start it
  * goes where typing would (see `redirectTyping`), or before the toggle when it
- * is whole lines. Lines pasted into a title split it as Enter does (see
+ * is whole lines; lines pasted at the title's start go before it too. Lines pasted into a title split it as Enter does (see
  * `splitTitle`): the first line joins the title, the rest start the body (or
  * follow a closed toggle), and the title's text after the paste ends them.
  */
@@ -573,14 +573,16 @@ const pasteIntoToggle = EditorState.transactionFilter.of((tr) => {
   tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
     const text = inserted.toString();
     const toggle = Toggle.taggedAt(state, fromA);
-    if (toggle && fromA === toA && fromA === toggle.from && !text.endsWith("\n")) {
+    // Home on a title puts the cursor at the title's start, which counts as the toggle's start.
+    const atStart = toggle && fromA === toA && (fromA === toggle.from || (fromA === toggle.title.from && text.includes("\n")));
+    if (toggle && atStart && !text.endsWith("\n")) {
       moved = true;
       if (!text.includes("\n")) {
         changes.push({ from: toggle.title.from, insert: text });
         cursor = { at: toggle.title.from, back: 0 };
       } else {
-        changes.push({ from: fromA, insert: `${text}\n` });
-        cursor = { at: fromA, back: 1 };
+        changes.push({ from: toggle.from, insert: `${text}\n` });
+        cursor = { at: toggle.from, back: 1 };
       }
       return;
     }
