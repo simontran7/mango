@@ -170,7 +170,6 @@
    6px + 1em padding with a -1em hanging indent, and the chevron an inline
    block exactly 1em wide, like .cm-bullet. So the title starts where list
    text starts, and the triangle sits in the dot's slot. */
-#editor .cm-line.cm-summary-line { padding-left: calc(6px + 1em); text-indent: -1em; }
 .cm-summary-chevron {
   display: inline-block;
   width: 1em;
@@ -190,15 +189,16 @@
    middle: rotated about its box's center (0.5em), shifted left 0.21em.
    List lines set their own padding and guides inline; they add these vars. */
 #editor .cm-line.cm-details-body {
-  --toggle-indent: 1em;
-  --toggle-guide: linear-gradient(var(--list-guide), var(--list-guide));
-  --toggle-guide-at: calc(6px + 0.29em - 0.5px) 0;
-  padding-left: calc(6px + 1em);
+  /* Set per line by its nesting depth (see toggleBody in livePreview.ts). */
+  padding-left: calc(6px + var(--toggle-indent));
   background-image: var(--toggle-guide);
   background-position: var(--toggle-guide-at);
   background-size: 1px 100%;
   background-repeat: no-repeat;
 }
+/* After the body rule, so a toggle nested in another's body keeps its chevron
+   slot, one indent step in. */
+#editor .cm-line.cm-summary-line { padding-left: calc(6px + var(--toggle-indent, 0em) + 1em); text-indent: -1em; }
 /* Enumerate numbers in the structure color, as beamer draws them. */
 .cm-list-number { color: var(--accent); }
 

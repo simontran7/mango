@@ -73,6 +73,26 @@ function listGuides(level: number): string[] {
   ];
 }
 
+/**
+ * A line inside `depth` open toggles: indented one step per toggle, with a
+ * guide under each toggle's chevron. The vars are read by editor.css and by
+ * list lines' own padding and guides (see listGuides).
+ */
+const toggleBodies: Decoration[] = [];
+function toggleBody(depth: number): Decoration {
+  if (!toggleBodies[depth]) {
+    const levels = Array.from({ length: depth }, (_, k) => k);
+    const style = [
+      `--toggle-indent: ${depth}em`,
+      `--toggle-guide: ${levels.map(() => "linear-gradient(var(--list-guide), var(--list-guide))").join(", ")}`,
+      // Under the open chevron's middle: rotated about its box's center, shifted left 0.21em.
+      `--toggle-guide-at: ${levels.map((k) => `calc(6px + ${k}em + 0.29em - 0.5px) 0`).join(", ")}`,
+    ].join("; ");
+    toggleBodies[depth] = Decoration.line({ class: "cm-details-body", attributes: { style } });
+  }
+  return toggleBodies[depth];
+}
+
 /** A span of the document. */
 interface Span {
   from: number;
@@ -171,6 +191,8 @@ function walk(state: EditorState, layer: "block" | "inline", region: Span): Draw
    * `<summary>` becomes the chevron and the title stays real, editable text.
    * Closed, the body hides; open, it sits indented under the title.
    */
+  /** How many open toggles each body line sits in, by line start. */
+  const bodyDepth = new Map<number, number>();
   const details = (from: number) => {
     const open = doc.lineAt(from);
     let title: Title | null = null;
@@ -197,7 +219,10 @@ function walk(state: EditorState, layer: "block" | "inline", region: Span): Draw
 
     if (!endLine) return;
     if (isOpen) {
-      if (bodyFirst <= bodyLast) lineClass(doc.line(bodyFirst).from, doc.line(bodyLast).from, "cm-details-body", blocks);
+      for (let n = bodyFirst; n <= bodyLast; n++) {
+        const at = doc.line(n).from;
+        bodyDepth.set(at, (bodyDepth.get(at) ?? 0) + 1);
+      }
       block(endLine.from, endLine.to, hiddenLines);
     } else {
       const hideFrom = doc.line(bodyFirst).from;
@@ -493,6 +518,7 @@ function walk(state: EditorState, layer: "block" | "inline", region: Span): Draw
     },
   });
 
+  for (const [at, depth] of bodyDepth) blocks.push(toggleBody(depth).range(at));
   return { marks, inlineReplaces, blocks, collapsed, spans };
 }
 
