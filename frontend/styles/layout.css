@@ -70,21 +70,17 @@
   white-space: nowrap;
   overflow: hidden;
 }
-#folder-name {
+#library-name {
   min-width: 0;
-  padding: 2px 4px;
-  margin-left: -4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  border-radius: 4px;
   color: var(--text);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
-#folder-name:hover { background: var(--accent-soft); }
 #note-path { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden; font-size: 15px; }
 .crumb { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .crumb svg, .crumb-sep svg { flex-shrink: 0; }

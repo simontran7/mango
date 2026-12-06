@@ -5,7 +5,6 @@ import { $, IS_MAC } from "../util";
 import { setUpHistory } from "./history";
 import { focusFind, pdf } from "./pdfPane";
 import { folderSearch, quickSwitcher } from "./search";
-import { pickFolder } from "./session";
 import { toggleOutline, toggleReading, toggleSidebar } from "./toggles";
 
 /** ⌘ (Ctrl elsewhere) + key, with or without Shift. The editor's own keys live in editor/setup. */
@@ -14,7 +13,6 @@ const SHORTCUTS: { key: string; shift?: boolean; run: () => void; when?: () => b
   { key: "f", shift: true, run: folderSearch },
   { key: "f", run: focusFind, when: () => pdf !== null },
   { key: "n", run: () => fileTree.startCreate("note") },
-  { key: "o", run: () => void pickFolder() },
   { key: "o", shift: true, run: () => toggleOutline() },
   { key: "e", run: toggleReading },
   { key: "\\", run: () => toggleSidebar() },
@@ -37,8 +35,6 @@ export function bindShortcuts(): void {
 
   $("new-note").addEventListener("click", () => fileTree.startCreate("note"));
   $("new-folder").addEventListener("click", () => fileTree.startCreate("folder"));
-  $("folder-name").addEventListener("click", () => void pickFolder());
-  $("welcome-open").addEventListener("click", () => void pickFolder());
   bindWelcomeActions();
   $("search-button").addEventListener("click", folderSearch);
   $("command-center").addEventListener("click", quickSwitcher);

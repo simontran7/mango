@@ -1,4 +1,4 @@
-// Startup: styles, then the app's parts wired together, then the last folder.
+// Startup: styles, then the app's parts wired together, then the notes.
 
 import "katex/dist/katex.min.css";
 import "./styles/theme.css";
@@ -9,7 +9,7 @@ import "./styles/panels.css";
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { showEditor } from "./app/mainPane";
-import { openFolder, save } from "./app/session";
+import { openLibrary, save } from "./app/session";
 import { bindShortcuts } from "./app/shortcuts";
 import { restoreToggles } from "./app/toggles";
 import { treeHandlers } from "./app/treeActions";
@@ -21,4 +21,4 @@ restoreToggles();
 void getCurrentWindow().onCloseRequested(() => save());
 
 showEditor(false);
-void openFolder();
+void openLibrary();

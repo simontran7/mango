@@ -11,10 +11,10 @@ import { createState, type EditorHooks } from "../editor/setup";
 import { commitTableEdits } from "../editor/widgets/table";
 import { createOutline } from "../ui/outline";
 import { fileTree } from "../ui/tree";
-import { $, bare, baseName, dirOf, joinPath, MOD, shiftPath } from "../util";
+import { $, bare, baseName, dirOf, joinPath, shiftPath } from "../util";
 import { pickImage, saveDroppedFile, savePastedImage } from "./attachments";
 import { reportError, setBreadcrumbs, setEdited, setStatus } from "./header";
-import { folderIsOpen, setFolderOpen, showEditor } from "./mainPane";
+import { libraryIsOpen, setLibraryOpen, showEditor } from "./mainPane";
 import { pref } from "./prefs";
 
 const SAVE_DELAY_MS = 300;
@@ -269,31 +269,17 @@ async function openHref(href: string): Promise<void> {
   else setStatus(`No note at ${file}`, "warning");
 }
 
-/** Opens `path`, or the last folder, on the welcome screen. */
-export async function openFolder(path?: string): Promise<void> {
-  await save();
+/** Opens the notes library, on the welcome screen. */
+export async function openLibrary(): Promise<void> {
   try {
-    const info = await api.openFolder(path);
-    setFolderOpen(true);
-    states.clear();
-    recent.length = 0;
-    current = null;
-    const name = info.root.split(/[\\/]/).pop() ?? info.root;
-    $("folder-name").textContent = name;
-    $("folder-name").title = `${info.root}\nClick to open another folder (${MOD} O)`;
-    $("command-center-label").textContent = name;
+    const info = await api.openLibrary();
+    setLibraryOpen(true);
     setBreadcrumbs("");
     setTree(info);
     showEditor(false);
   } catch (error) {
-    if (path) reportError(error);
-    showEditor(false);
+    showEditor(false, String(error));
   }
-}
-
-export async function pickFolder(): Promise<void> {
-  const path = await api.pickFolder();
-  if (path) await openFolder(path);
 }
 
 /**
@@ -318,5 +304,5 @@ api.onChange((change) => void takeOutsideChanges(change));
 // catch up on changes the watcher may have missed (sleep, a sync tool).
 window.addEventListener("blur", () => void save());
 window.addEventListener("focus", () => {
-  if (folderIsOpen()) void api.reconcile().then(takeOutsideChanges, () => {});
+  if (libraryIsOpen()) void api.reconcile().then(takeOutsideChanges, () => {});
 });

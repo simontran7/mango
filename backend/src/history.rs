@@ -63,11 +63,9 @@ impl History {
     /// Creates the history of the folder at `root`, stored under `data_dir`,
     /// and removes objects that no log refers to any more.
     pub fn new(data_dir: &Path, root: &Path) -> Self {
-        let root = root.to_string_lossy();
-        // SHA-256, not std's hasher, whose output may change between Rust releases.
-        let dir = data_dir.join("versions").join(&sha256_hex(&root)[..16]);
+        let dir = history_dir(data_dir, root);
         if !dir.exists() {
-            adopt_legacy_history(data_dir, &root, &dir);
+            adopt_legacy_history(data_dir, &root.to_string_lossy(), &dir);
         }
         let history = Self { objects_dir: dir.join("objects"), logs_dir: dir.join("logs") };
         if let Err(e) = history.collect_garbage() {
@@ -295,6 +293,24 @@ fn adopt_legacy_history(data_dir: &Path, root: &str, dir: &Path) {
     }
 }
 
+/// Returns where the history of the folder at `root` is kept under `data_dir`.
+fn history_dir(data_dir: &Path, root: &Path) -> PathBuf {
+    // SHA-256, not std's hasher, whose output may change between Rust releases.
+    data_dir.join("versions").join(&sha256_hex(&root.to_string_lossy())[..16])
+}
+
+/// Moves the history of the folder at `from` to the folder at `to`, which has
+/// none yet, when the folder itself moved there.
+pub fn move_history(data_dir: &Path, from: &Path, to: &Path) -> io::Result<()> {
+    // Opening the old history first adopts one an older build kept elsewhere.
+    drop(History::new(data_dir, from));
+    let (old, new) = (history_dir(data_dir, from), history_dir(data_dir, to));
+    if old.is_dir() && !new.exists() {
+        fs::rename(old, new)?;
+    }
+    Ok(())
+}
+
 fn sha256_hex(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -317,6 +333,16 @@ mod tests {
 
     fn pause() {
         std::thread::sleep(Duration::from_millis(2));
+    }
+
+    #[test]
+    fn history_follows_a_moved_folder() {
+        let data_dir = std::env::temp_dir().join(format!("notes-history-moved-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data_dir);
+        History::new(&data_dir, Path::new("/old")).keep("a.md", "one", true).unwrap();
+        move_history(&data_dir, Path::new("/old"), Path::new("/new")).unwrap();
+        assert_eq!(History::new(&data_dir, Path::new("/new")).versions("a.md").len(), 1);
+        let _ = fs::remove_dir_all(&data_dir);
     }
 
     #[test]

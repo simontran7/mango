@@ -11,10 +11,10 @@ export const onPaneChange = (close: () => void) => closers.push(close);
 /** Header buttons that act on a note, so hidden while a PDF or the welcome screen shows. */
 const NOTE_BUTTONS = ["history-button", "outline-toggle", "mode-toggle"];
 
-/** Whether a folder is open; the welcome screen only offers "Open folder" when none is. */
-let folderOpen = false;
-export const setFolderOpen = (open: boolean) => (folderOpen = open);
-export const folderIsOpen = () => folderOpen;
+/** Whether the notes library is open; until it is, the welcome screen offers nothing. */
+let libraryOpen = false;
+export const setLibraryOpen = (open: boolean) => (libraryOpen = open);
+export const libraryIsOpen = () => libraryOpen;
 
 /** Shows the editor, or the welcome screen with `message`. */
 export function showEditor(show: boolean, message?: string): void {
@@ -27,8 +27,7 @@ export function showEditor(show: boolean, message?: string): void {
   const text = $("welcome").querySelector("p")!;
   text.textContent = message ?? "";
   text.hidden = !text.textContent;
-  $("welcome-open").hidden = folderOpen;
-  $("welcome-actions").hidden = !folderOpen;
+  $("welcome-actions").hidden = !libraryOpen;
 }
 
 /** Shows the PDF pane in place of the editor. */

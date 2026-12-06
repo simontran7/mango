@@ -38,13 +38,6 @@ pub fn open(app: &AppHandle, root: PathBuf) -> Result<OpenFolder> {
     Ok(OpenFolder::new(root, &data_dir, watcher))
 }
 
-/// Stops serving a folder that's no longer open through the asset protocol.
-pub fn close(app: &AppHandle, folder: &OpenFolder) {
-    if let Err(e) = app.asset_protocol_scope().forbid_directory(folder.root(), true) {
-        eprintln!("warning: can't stop serving {:?}: {e}", folder.root());
-    }
-}
-
 /// Applies changed paths to the open folder and tells the frontend about
 /// changes that didn't come from this app.
 fn on_events(app: &AppHandle, mut paths: Vec<PathBuf>) {

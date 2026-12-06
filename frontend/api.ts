@@ -45,8 +45,7 @@ export interface FolderChange {
 
 export const api = {
   /** Opens `path`, or the last folder when omitted. */
-  openFolder: (path?: string) => invoke<FolderInfo>("open_folder", { path: path ?? null }),
-  pickFolder: () => invoke<string | null>("pick_folder"),
+  openLibrary: () => invoke<FolderInfo>("open_library"),
   listTree: () => invoke<Tree>("list_tree"),
   /** Reads the folder again for changes the watcher missed. */
   reconcile: () => invoke<FolderChange>("reconcile"),

@@ -1,6 +1,6 @@
 # Mango
 
-A desktop app for writing notes in a folder of Markdown files, built with Tauri: the interface in `frontend/` (TypeScript, Vite, CodeMirror) and the native side in `backend/` (Rust).
+A desktop app for writing notes, built with Tauri. The app keeps its own library of notes as Markdown files in its data folder (on macOS, `~/Library/Application Support/app.mango.desktop/Notes`), so there is no folder to open. The code lives in two parts: the interface in `frontend/` (TypeScript, Vite, CodeMirror) and the native side in `backend/` (Rust).
 
 ## Requirements
 
@@ -51,7 +51,7 @@ frontend/
   util.ts            small shared helpers (paths, $, platform)
   api.ts             typed wrappers around the backend's commands
   app/               the app's behavior
-    session.ts       the open folder and note, saving, editor hooks
+    session.ts       the notes library and open note, saving, editor hooks
     mainPane.ts      which pane shows: editor, PDF, or welcome
     header.ts        breadcrumbs and status
     pdfPane.ts       the PDF viewer pane
@@ -73,8 +73,9 @@ frontend/
 backend/src/
   lib.rs             registers the commands
   commands/          what the frontend can call: open, notes, files, tools
-  open_folder.rs     the open folder: notes, files, versions, outside changes
-  state.rs           the lock around the open folder
-  watch.rs           opening a folder and watching it for changes on disk
+  library.rs         where the notes library lives; moves in an older folder
+  open_folder.rs     the open library: notes, files, versions, outside changes
+  state.rs           the lock around the open library
+  watch.rs           opening the library and watching it for changes on disk
   index.rs, history.rs, folder.rs, relink.rs, search.rs
 ```

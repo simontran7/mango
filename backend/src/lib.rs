@@ -1,11 +1,12 @@
 //! Backend of the notes app. It owns everything on disk: reading and
-//! writing notes, watching the folder for outside edits, the note index,
+//! writing notes, watching the notes library for outside edits, the note index,
 //! and search. The frontend draws everything else.
 
 mod commands;
 mod folder;
 mod history;
 mod index;
+mod library;
 #[cfg(target_os = "macos")]
 mod macos;
 mod open_folder;
@@ -25,8 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(state::AppState::default())
         .invoke_handler(tauri::generate_handler![
-            open::open_folder,
-            open::pick_folder,
+            open::open_library,
             open::list_tree,
             open::reconcile,
             notes::create_folder,
