@@ -87,11 +87,11 @@ function offerConflict(path: string): void {
   if (path !== current) return;
   window.clearTimeout(saveTimer);
   setStatus(
-    `${baseName(path)} changed on disk`,
+    `${baseName(path)} was changed in another app`,
     "warning",
     [
-      { label: "Keep mine", run: () => void save(true) },
-      { label: "Use disk version", run: () => void reload(path) },
+      { label: "Keep my version", run: () => void save(true) },
+      { label: "Use the other version", run: () => void reload(path) },
     ],
     true,
   );
@@ -305,7 +305,7 @@ async function takeOutsideChanges({ changed, removed, folders }: FolderChange): 
   for (const path of [...changed, ...removed]) if (path !== current) states.delete(path);
   await refreshTree();
   if (!current) return;
-  if (removed.includes(current)) setStatus("Deleted on disk", "warning");
+  if (removed.includes(current)) setStatus(`${baseName(current)} was deleted in another app`, "warning");
   else if (changed.includes(current)) {
     if (dirty) offerConflict(current);
     else await reload(current);
