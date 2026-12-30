@@ -10,6 +10,25 @@ permissions:
   contents: read
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+        shell: bash
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: cargo test --locked
+        working-directory: backend
+
   check:
     runs-on: macos-latest
     steps:

@@ -1,4 +1,5 @@
-# Pushing a tag like v0.1.0 builds the app and publishes it as a GitHub release.
+# Pushing a tag like v0.1.1 builds the app for macOS and Windows and publishes
+# both as one GitHub release.
 name: Release
 
 on:
@@ -12,11 +13,23 @@ jobs:
   check:
     uses: ./.github/workflows/ci.yml
 
-  macos:
-    needs: check
-    runs-on: macos-latest
-    permissions:
-      contents: write
+  build:
+    strategy:
+      matrix:
+        include:
+          # One app for Apple silicon and Intel.
+          - os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin --bundles app,dmg
+            file: backend/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          - os: windows-latest
+            targets: x86_64-pc-windows-msvc
+            args: --bundles nsis
+            file: backend/target/release/bundle/nsis/*-setup.exe
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
       - name: Check that the tag matches the version in Cargo.toml
@@ -29,11 +42,25 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin && rustup default stable
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.targets }} && rustup default stable
       - run: npm ci
-      # One app for Apple silicon and Intel.
-      - run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
-      - name: Publish the release
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes backend/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+      - run: npm run tauri build -- ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: ${{ matrix.file }}
+          if-no-files-found: error
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes installers/*
         env:
           GH_TOKEN: ${{ github.token }}

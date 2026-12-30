@@ -17,7 +17,8 @@ const DEBOUNCE: Duration = Duration::from_millis(200);
 
 /// Opens the folder at `root`, watching it for outside changes.
 pub fn open(app: &AppHandle, root: PathBuf) -> Result<OpenFolder> {
-    let root = root.canonicalize().map_err(|e| format!("can't open {root:?}: {e}"))?;
+    // Not std's, whose `\\?\` paths on Windows other programs can't open.
+    let root = dunce::canonicalize(&root).map_err(|e| format!("can't open {root:?}: {e}"))?;
     if !root.is_dir() {
         return Err(format!("{root:?} is not a folder"));
     }

@@ -4,9 +4,11 @@ A desktop app for writing notes, built with Tauri. It edits the Markdown files i
 
 ## Install
 
-Download the `.dmg` from the [latest release](https://github.com/simontran7/mango/releases/latest), open it, and drag Mango into Applications. It runs on Apple silicon and Intel Macs.
+Download Mango from the [latest release](https://github.com/simontran7/mango/releases/latest).
 
-The app isn't notarized by Apple, so macOS blocks it the first time. Try to open it once, then go to System Settings > Privacy & Security and click Open Anyway.
+On a Mac (Apple silicon or Intel), get the `.dmg`, open it, and drag Mango into Applications. The app isn't notarized by Apple, so macOS blocks it the first time. Try to open it once, then go to System Settings > Privacy & Security and click Open Anyway.
+
+On Windows, get the `-setup.exe` and run it. It isn't signed, so SmartScreen may warn about it: click More info, then Run anyway. Exporting a note as a PDF and undoing a delete work only on macOS so far.
 
 ## Requirements
 
@@ -56,11 +58,11 @@ The first build takes a few minutes. It produces `backend/target/release/bundle/
 Every push to `main` and every pull request runs the tests, the linter and the format check (`.github/workflows/ci.yml`). To publish a release, set the new version in `backend/Cargo.toml` (the app takes its version from there), run a build so `Cargo.lock` follows, commit, and push a matching tag:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
-GitHub Actions then builds the app for both kinds of Mac and publishes the `.dmg` (`.github/workflows/release.yml`).
+GitHub Actions then builds the app for macOS and Windows and publishes the `.dmg` and the `.exe` (`.github/workflows/release.yml`).
 
 ## Code layout
 

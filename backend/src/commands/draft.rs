@@ -63,7 +63,7 @@ pub async fn pick_draft_file(app: AppHandle, name: String) -> Result<Option<Stri
 pub fn save_draft(app: AppHandle, state: State<AppState>, path: String, content: String) -> Result<SavedDraft> {
     let path = PathBuf::from(path);
     folder::write_atomic(&path, &content).map_err(|e| format!("can't save {}: {e}", path.display()))?;
-    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    let path = dunce::canonicalize(&path).map_err(|e| e.to_string())?;
     if let (Some(file), Some(dir)) = (save_folder_file(&app), path.parent()) {
         let _ = file.parent().map(fs::create_dir_all);
         if let Err(e) = fs::write(file, dir.to_string_lossy().as_bytes()) {

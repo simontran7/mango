@@ -99,8 +99,10 @@ impl OpenFolder {
     pub fn resolve(&self, rel: &str) -> Result<PathBuf> {
         let path = folder::resolve(&self.root, rel)?;
         let existing = path.ancestors().find(|p| p.exists()).and_then(|p| p.canonicalize().ok());
-        match existing {
-            Some(real) if real.starts_with(&self.root) => Ok(path),
+        // Both in std's canonical form, which on Windows differs from the root's.
+        let root = self.root.canonicalize().ok();
+        match (existing, root) {
+            (Some(real), Some(root)) if real.starts_with(&root) => Ok(path),
             _ => Err(format!("{rel} leads outside the folder")),
         }
     }
