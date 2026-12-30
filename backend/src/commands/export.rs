@@ -85,9 +85,11 @@ mod tests {
         let (report, written) = mpsc::channel();
         std::thread::spawn(move || {
             let (done, finished) = mpsc::channel();
-            let window = handle.get_webview_window("main").unwrap();
+            let app = handle.clone();
             std::thread::spawn(move || {
+                // The window exists only once the app runs.
                 let _ = load.recv();
+                let window = app.get_webview_window("main").unwrap();
                 let _ = done.send(write_pdf(&window, target));
             });
             let _ = report.send(finished.recv_timeout(Duration::from_secs(60)));
