@@ -11,6 +11,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{NSPrintInfo, NSPrintJobSavingURL, NSPrintOperation, NSPrintSaveJob};
 use objc2_foundation::{NSCopying, NSFileManager, NSObject, NSString, NSURL, NSUserDefaults};
 use objc2_web_kit::WKWebView;
+use tauri::webview::PlatformWebview;
 
 /// The margins of an exported page, in points (3/4 inch).
 const PAGE_MARGIN: f64 = 54.0;
@@ -68,7 +69,9 @@ pub fn move_to_trash(path: &Path) -> Result<PathBuf, String> {
 
 /// Prints the page in `webview` to a PDF at `path`, on the user's usual paper
 /// size, and tells `done` whether it worked. Returns before the job ends.
-pub fn print_to_pdf(webview: &WKWebView, path: &Path, done: Sender<bool>) -> Result<(), String> {
+pub fn print_to_pdf(webview: &PlatformWebview, path: &Path, done: Sender<bool>) -> Result<(), String> {
+    // SAFETY: on macOS this is the window's WKWebView, alive during this call on the main thread.
+    let webview = unsafe { &*webview.inner().cast::<WKWebView>() };
     let window = webview.window().ok_or("the window is closed")?;
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     let info = NSPrintInfo::sharedPrintInfo().copy();

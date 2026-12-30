@@ -18,6 +18,7 @@ use crate::history::{History, Version};
 use crate::index::{Index, Tree};
 use crate::relink::{self, Moves};
 use crate::state::{Result, hash};
+use crate::trashed::InTrash;
 
 /// Starts the error a save returns when the file changed on disk since the
 /// app last read or wrote it, so the frontend can offer to keep either version.
@@ -59,10 +60,10 @@ pub struct FolderChange {
     pub folders: bool,
 }
 
-/// Where a deleted item came from (folder-relative) and where it now sits in the Trash.
+/// Where a deleted item came from (folder-relative) and the item it now is in the Trash.
 struct Trashed {
     path: String,
-    in_trash: PathBuf,
+    item: InTrash,
 }
 
 impl OpenFolder {
@@ -244,28 +245,25 @@ impl OpenFolder {
     }
 
     /// Drops `path`, just moved to the Trash, from the index, and remembers
-    /// where it went (when known) so the delete can be undone. Returns whether it can.
-    pub fn forget_trashed(&mut self, path: &str, in_trash: Option<PathBuf>) -> bool {
+    /// the `item` it now is there (when known) so the delete can be undone. Returns whether it can.
+    pub fn forget_trashed(&mut self, path: &str, item: Option<InTrash>) -> bool {
         let mut change = FolderChange::default();
         self.remove_path(path.to_string(), &mut change);
-        self.last_trashed = in_trash.map(|in_trash| Trashed { path: path.to_string(), in_trash });
+        self.last_trashed = item.map(|item| Trashed { path: path.to_string(), item });
         self.last_trashed.is_some()
     }
 
     /// Puts the last deleted item back where it was and returns its path, or
     /// None if there is nothing to undo. It stays undoable until it succeeds.
     pub fn undo_delete(&mut self) -> Result<Option<String>> {
-        let Some(Trashed { path, in_trash }) = &self.last_trashed else { return Ok(None) };
+        let Some(Trashed { path, item }) = &self.last_trashed else { return Ok(None) };
         let path = path.clone();
         let original = self.resolve(&path)?;
         if original.exists() {
             return Err(format!("{path} already exists"));
         }
-        if !in_trash.exists() {
-            return Err(format!("{path} is no longer in the Trash"));
-        }
         create_parent(&original).map_err(|e| format!("can't recreate the folder for {path}: {e}"))?;
-        fs::rename(in_trash, &original).map_err(|e| format!("can't restore {path}: {e}"))?;
+        item.restore(&original).map_err(|e| format!("can't restore {path}: {e}"))?;
         self.last_trashed = None;
         self.apply_changes(std::slice::from_ref(&original));
         Ok(Some(path))
@@ -548,9 +546,16 @@ mod tests {
     #[test]
     fn undoing_a_delete_indexes_what_came_back() {
         let (mut f, base) = open("undo", &[("d/a.md", "# A")]);
-        let trash = base.join("trash");
-        fs::rename(f.resolve("d").unwrap(), &trash).unwrap();
-        assert!(f.forget_trashed("d", Some(trash)));
+        let folder = f.resolve("d").unwrap();
+        #[cfg(target_os = "macos")]
+        let item = {
+            let trash = base.join("trash");
+            fs::rename(folder, &trash).unwrap();
+            Some(InTrash::at(trash))
+        };
+        #[cfg(not(target_os = "macos"))]
+        let item = crate::trashed::move_to_trash(&folder).unwrap();
+        assert!(f.forget_trashed("d", item));
         assert!(f.note_paths().is_empty());
         assert_eq!(f.undo_delete().unwrap().as_deref(), Some("d"));
         assert_eq!(f.note_paths(), ["d/a.md"]);

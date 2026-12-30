@@ -1,6 +1,6 @@
 [package]
 name = "mango"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 
 [lib]
@@ -29,6 +29,11 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3", features = ["NSDictionary", "NSUserDefaults", "NSString", "NSFileManager", "NSURL", "NSError"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "objc2-app-kit"] }
+
+# The versions Tauri uses: it hands over types of theirs.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Globalization"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 trash = "5"

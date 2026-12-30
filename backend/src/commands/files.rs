@@ -1,6 +1,6 @@
 //! Files in the folder: moving, deleting, importing, and reading them raw.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request, Response};
@@ -10,13 +10,14 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::markdown::decode_path;
 use crate::state::{AppState, Result};
+use crate::trashed::move_to_trash;
 
 /// What came of a delete.
 #[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Deleted {
     Cancelled,
-    /// In the Trash, but where isn't known, so it can't be put back.
+    /// In the Trash, which can't say which item it is, so it can't be put back.
     Trashed,
     Undoable,
 }
@@ -119,16 +120,4 @@ pub fn asset_path(state: State<AppState>, target: String, from: String) -> Resul
 #[tauri::command]
 pub fn resolve_asset(state: State<AppState>, target: String, from: String) -> Result<Option<String>> {
     state.with_open(|f| Ok(f.resolve_asset(&target, &from).map(|rel| f.root().join(rel).to_string_lossy().into_owned())))
-}
-
-/// Moves `target` to the Trash and returns where it landed, if the platform
-/// says (macOS does), so that the delete can be undone.
-fn move_to_trash(target: &Path) -> Result<Option<PathBuf>> {
-    #[cfg(target_os = "macos")]
-    return crate::macos::move_to_trash(target).map(Some);
-    #[cfg(not(target_os = "macos"))]
-    {
-        trash::delete(target).map_err(|e| e.to_string())?;
-        Ok(None)
-    }
 }

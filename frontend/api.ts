@@ -81,7 +81,7 @@ export const api = {
   createNote: (path: string) => invoke<string>("create_note", { path }),
   /**
    * Moves a note (with `.md`), file or folder to the Trash after a native confirm.
-   * "trashed" when the Trash can't say where it put the item, so it can't be put back.
+   * "trashed" when the Trash can't say which item it is, so it can't be put back.
    */
   deletePath: (path: string) => invoke<"cancelled" | "trashed" | "undoable">("delete_path", { path }),
   /** Puts the last deleted item back from the Trash; its path, or null if nothing to undo. */

@@ -13,7 +13,10 @@ mod open_folder;
 mod relink;
 mod search;
 mod state;
+mod trashed;
 mod watch;
+#[cfg(windows)]
+mod webview2;
 
 use commands::{draft, export, files, notes, open, search as search_command};
 
