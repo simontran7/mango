@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use notify_debouncer_full::notify::{EventKind, RecursiveMode};
-use notify_debouncer_full::{new_debouncer, DebounceEventResult};
+use notify_debouncer_full::{DebounceEventResult, new_debouncer};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::open_folder::OpenFolder;
@@ -24,7 +24,10 @@ pub fn open(app: &AppHandle, root: PathBuf) -> Result<OpenFolder> {
     let handle = app.clone();
     let watcher = new_debouncer(DEBOUNCE, None, move |result: DebounceEventResult| {
         if let Ok(events) = result {
-            on_events(&handle, events.into_iter().filter(|e| !matches!(e.kind, EventKind::Access(_))).flat_map(|e| e.event.paths).collect());
+            on_events(
+                &handle,
+                events.into_iter().filter(|e| !matches!(e.kind, EventKind::Access(_))).flat_map(|e| e.event.paths).collect(),
+            );
         }
     })
     .and_then(|mut w| w.watch(&root, RecursiveMode::Recursive).map(|()| w))

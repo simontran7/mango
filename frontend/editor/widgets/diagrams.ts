@@ -2,6 +2,7 @@
 // with pan and zoom.
 
 import type { EditorView } from "@codemirror/view";
+import { lineIcon } from "../../ui/icons";
 import { escapeHtml, SourceWidget } from "./base";
 
 type Mermaid = typeof import("mermaid").default;
@@ -86,9 +87,9 @@ export class MermaidWidget extends SourceWidget {
 }
 
 const ZOOM_ICONS = {
-  in: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 8h9M8 3.5v9"/></svg>`,
-  out: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 8h9"/></svg>`,
-  reset: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.75 8a5.25 5.25 0 1 0 1.6-3.78"/><path d="M2.5 2.75v2.5H5"/></svg>`,
+  in: lineIcon(`<path d="M3.5 8h9M8 3.5v9"/>`, 14, 1.5),
+  out: lineIcon(`<path d="M3.5 8h9"/>`, 14, 1.5),
+  reset: lineIcon(`<path d="M2.75 8a5.25 5.25 0 1 0 1.6-3.78"/><path d="M2.5 2.75v2.5H5"/>`, 14, 1.4),
 };
 
 /**

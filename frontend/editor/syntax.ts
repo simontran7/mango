@@ -1,4 +1,4 @@
-// Markdown syntax beyond GFM: $math$, $$display math$$, and one-line <details> tags.
+// Markdown syntax beyond GFM: $math$, $$display math$$, {{tape}}, and one-line <details> tags.
 // They become real nodes in the lezer tree, so the live preview handles
 // them like any other construct.
 
@@ -6,6 +6,9 @@ import type { MarkdownConfig } from "@lezer/markdown";
 import { tags as t } from "@lezer/highlight";
 
 const DOLLAR = 36;
+const OPEN_BRACE = 123;
+const CLOSE_BRACE = 125;
+const COLON = 58;
 const BACKSLASH = 92;
 const NEWLINE = 10;
 
@@ -84,10 +87,60 @@ export const MathSyntax: MarkdownConfig = {
   ],
 };
 
+const TapeDelimiter = { resolve: "Tape", mark: "TapeMark" };
+
+/** The start of a strip, with its number when it has one; never of an empty strip. */
+const TAPE_OPEN = /^\{\{(?!\}\}|c\d+::(?:\}\}|::))(?:c\d+::)?/;
+/** The end of a numbered strip that has a hint. */
+const TAPE_HINT = /^::[^{}:]+\}\}/;
+
+/** Returns whether the innermost strip still open at the end of `text` is numbered. */
+function inNumberedTape(text: string): boolean {
+  const open: boolean[] = [];
+  for (const [mark, number] of text.matchAll(/\{\{(c\d+::)?|\}\}/g)) {
+    if (mark === "}}") open.pop();
+    else open.push(number !== undefined);
+  }
+  return open.at(-1) ?? false;
+}
+
+/**
+ * `{{text}}` is tape (see tape.ts), and so are Anki's `{{c1::text}}` and
+ * `{{c1::text::hint}}`; the number and the hint are part of the marks. In a run
+ * of three or more braces the outermost two are the marks, so `{{a {b}}}`
+ * covers `a {b}`.
+ */
+export const TapeSyntax: MarkdownConfig = {
+  defineNodes: [{ name: "Tape" }, { name: "TapeMark", style: t.processingInstruction }],
+  parseInline: [
+    {
+      name: "Tape",
+      after: "Emphasis",
+      parse(cx, next, pos) {
+        if ((next !== OPEN_BRACE && next !== CLOSE_BRACE && next !== COLON) || cx.char(pos + 1) !== next) return -1;
+        if (next === OPEN_BRACE) {
+          const open = TAPE_OPEN.exec(cx.slice(pos, cx.end));
+          return open ? cx.addDelimiter(TapeDelimiter, pos, pos + open[0].length, true, false) : -1;
+        }
+        if (next === COLON) {
+          // Only a numbered strip has a hint: `{{std::vector}}` covers it all.
+          const hint = TAPE_HINT.exec(cx.slice(pos, cx.end));
+          if (!hint || !inNumberedTape(cx.slice(cx.offset, pos))) return -1;
+          return cx.addDelimiter(TapeDelimiter, pos, pos + hint[0].length, false, true);
+        }
+        // Not the inner braces of a longer closing run.
+        if (cx.char(pos + 2) === CLOSE_BRACE) return -1;
+        return cx.addDelimiter(TapeDelimiter, pos, pos + 2, false, true);
+      },
+    },
+  ],
+};
+
 /**
  * `<details>` and `</details>` lines each parse as a one-line HTMLBlock, and a
- * `<summary>…</summary>` line as a DetailsSummary. CommonMark runs an HTML block on until a blank line, so
- * without this a list right under `</summary>` would be swallowed as raw HTML.
+ * `<summary>…</summary>` line as a DetailsSummary. CommonMark runs an HTML
+ * block on until a blank line, so without this a list right under `</summary>`
+ * would be swallowed as raw HTML.
  */
 const DETAILS_LINE = /^\s*(<details\b[^>]*>|<summary>.*<\/summary>|<\/details>)\s*$/i;
 
@@ -132,16 +185,61 @@ export const DetailsSyntax: MarkdownConfig = {
 export const NoSetextHeadings: MarkdownConfig = { remove: ["SetextHeading"] };
 
 /**
- * A `- ` under a line of text starts a bullet right away, as in Obsidian.
- * CommonMark lets only a non-empty item interrupt a paragraph, so the bullet
- * would show only after its first word.
+ * Only fences make a code block. Text indented by four spaces is code in
+ * CommonMark, which turned a nested bullet into source when something
+ * unindented above it (an image, say) had ended its list.
+ */
+export const NoIndentedCode: MarkdownConfig = { remove: ["IndentedCode"] };
+
+/**
+ * An empty item under a line of text or a table starts a list right away, as in
+ * Obsidian. CommonMark lets only a non-empty item interrupt a paragraph, so the
+ * bullet would show only after its first word, and be a table's row until then.
+ * A numbered list must start at 1 there, as in CommonMark.
  */
 export const EmptyBulletBreaks: MarkdownConfig = {
   parseBlock: [
     {
       name: "EmptyBulletBreak",
       parse: () => false,
-      endLeaf: (_cx, line) => /^[-*+][ \t]+$/.test(line.text.slice(line.pos)),
+      endLeaf: (_cx, line) => /^(?:[-*+]|1[.)])[ \t]*$/.test(line.text.slice(line.pos)),
+    },
+  ],
+};
+
+/** The start of a list item that may end a block above it: a bullet, or a number, which must be 1 outside a list. */
+const LIST_START = /^(?:[-*+]|1[.)])(?:[ \t]|$)/;
+const NEXT_ITEM = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+/** Text whose second line is a table's `---` row. */
+const TABLE_TEXT = /^[^\n]*\n[>\s]*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?(?:\n|$)/;
+
+/**
+ * A list item indented by four spaces or more ends the table or the list item
+ * above it, as a less indented one does. The parser takes such a line as more
+ * of the block above without asking any `endLeaf`, so the item became a table
+ * row (and Enter in the table padded a whole column to the item's length), and
+ * the next item at its depth became part of its text.
+ */
+export const IndentedItemBreaks: MarkdownConfig = {
+  parseBlock: [
+    {
+      name: "IndentedItemBreak",
+      before: "Table",
+      leaf: () => ({
+        nextLine(cx, line, leaf) {
+          if (line.indent < line.baseIndent + 4) return false;
+          const inItem = cx.parentType().name === "ListItem";
+          if (!(inItem ? NEXT_ITEM : LIST_START).test(line.text.slice(line.pos))) return false;
+          if (!inItem && !TABLE_TEXT.test(leaf.content)) return false;
+          // Close the block above, as its own parser would; this line then starts a new one.
+          if (leaf.parsers.some((parser) => parser !== this && parser.finish(cx, leaf))) return true;
+          if (!inItem) return false;
+          const { start, content } = leaf;
+          cx.addLeafElement(leaf, cx.elt("Paragraph", start, start + content.length, cx.parser.parseInline(content, start)));
+          return true;
+        },
+        finish: () => false,
+      }),
     },
   ],
 };

@@ -12,20 +12,15 @@ use grep_regex::RegexMatcherBuilder;
 use grep_searcher::sinks::UTF8;
 use grep_searcher::{BinaryDetection, SearcherBuilder};
 
-use crate::index::snippet;
+/// The most characters of a matching line to show.
+const SNIPPET_CHARS: usize = 200;
 
+/// A line that matched.
 pub struct Hit {
     pub path: String,
     /// 1-based.
-    pub line: usize,
+    pub line: u64,
     pub text: String,
-}
-
-fn pattern(query: &str) -> String {
-    match query.strip_prefix('/').and_then(|q| q.strip_suffix('/')) {
-        Some(re) if !re.is_empty() => re.to_string(),
-        _ => regex::escape(query),
-    }
 }
 
 /// Returns matching lines of the notes at `paths` (folder-relative, in the
@@ -41,17 +36,14 @@ pub fn search(root: &Path, paths: &[String], query: &str, limit: usize, stale: i
         .line_terminator(Some(b'\n'))
         .build(&pattern(query))
         .map_err(|e| format!("invalid pattern: {e}"))?;
-    let mut searcher = SearcherBuilder::new()
-        .binary_detection(BinaryDetection::quit(0))
-        .line_number(true)
-        .build();
+    let mut searcher = SearcherBuilder::new().binary_detection(BinaryDetection::quit(0)).line_number(true).build();
     let mut hits = Vec::new();
     for rel in paths {
         if limit <= hits.len() || stale() {
             break;
         }
         let sink = UTF8(|line, text| {
-            hits.push(Hit { path: rel.clone(), line: line as usize, text: snippet(text) });
+            hits.push(Hit { path: rel.clone(), line, text: snippet(text) });
             Ok(hits.len() < limit)
         });
         if let Err(e) = searcher.search_path(&matcher, root.join(rel), sink) {
@@ -59,6 +51,23 @@ pub fn search(root: &Path, paths: &[String], query: &str, limit: usize, stale: i
         }
     }
     Ok(hits)
+}
+
+/// Returns the regex for `query`: what's between its slashes, or the query itself, literally.
+fn pattern(query: &str) -> String {
+    match query.strip_prefix('/').and_then(|q| q.strip_suffix('/')) {
+        Some(re) if !re.is_empty() => re.to_string(),
+        _ => regex::escape(query),
+    }
+}
+
+/// Returns `line` trimmed, and cut short if it's long.
+fn snippet(line: &str) -> String {
+    let line = line.trim();
+    match line.char_indices().nth(SNIPPET_CHARS) {
+        Some((cut, _)) => format!("{}…", &line[..cut]),
+        None => line.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -77,7 +86,7 @@ mod tests {
         root
     }
 
-    fn found(hits: &[Hit]) -> Vec<(&str, usize)> {
+    fn found(hits: &[Hit]) -> Vec<(&str, u64)> {
         hits.iter().map(|h| (h.path.as_str(), h.line)).collect()
     }
 

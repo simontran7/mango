@@ -9,7 +9,7 @@ export interface MenuItem {
 
 let menu: HTMLElement | null = null;
 
-export function closeMenu(): void {
+function closeMenu(): void {
   menu?.remove();
   menu = null;
 }

@@ -21,6 +21,7 @@ import {
   type TransactionSpec,
 } from "@codemirror/state";
 import { EditorView, type KeyBinding, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { PREFIX } from "./wholeMarks";
 
 /** Opens or closes the `<details>` block whose `<summary>` line starts at this position. */
 export const toggleDetails = StateEffect.define<number>();
@@ -368,7 +369,8 @@ const keepTags = EditorState.changeFilter.of((tr) => {
  * Narrows a selection to the text the user can see around a toggle title, so
  * a command that wraps it (bold, a link) wraps the title, not the hidden
  * `<summary>` tags. A selection that ends at a line start (a whole line picked)
- * stops at the end of the line before instead.
+ * stops at the end of the line before instead, and one that starts in a line's
+ * hidden prefix (indent and bullet, `## `, `> `) starts at its text.
  */
 export function visibleRange(state: EditorState, from: number, to: number): { from: number; to: number } {
   const doc = state.doc;
@@ -377,7 +379,8 @@ export function visibleRange(state: EditorState, from: number, to: number): { fr
   const open = doc.lineAt(from);
   const toggle = OPENER_LINE.test(open.text) ? Toggle.taggedAt(state, from) : null;
   if (toggle?.end != null && to >= toggle.end) return { from: toggle.title.from, to: toggle.title.to };
-  return clampToTitle(state, from, to);
+  from = Math.max(from, open.from + (PREFIX.exec(open.text)?.[0].length ?? 0));
+  return clampToTitle(state, from, Math.max(from, to));
 }
 
 /** Moves either end of a range that sits on a toggle title's line onto the title text. */
@@ -529,7 +532,7 @@ const atCursor =
     return sel.empty && command(view, sel.head);
   };
 
-/** The bindings of `detailsKeymap`, exported for tests. */
+/** Exported for tests. */
 export const detailsBindings: KeyBinding[] = [
   { key: "Enter", run: atCursor((view, head) => exitToggle(view, head) || splitTitle(view, head)) },
   { key: "Backspace", run: atCursor(backspace) },
@@ -560,9 +563,10 @@ export function redirectTyping(state: EditorState, from: number, to: number, tex
 /**
  * Places a paste or drop at a toggle's start or in its title. At the start it
  * goes where typing would (see `redirectTyping`), or before the toggle when it
- * is whole lines; lines pasted at the title's start go before it too. Lines pasted into a title split it as Enter does (see
- * `splitTitle`): the first line joins the title, the rest start the body (or
- * follow a closed toggle), and the title's text after the paste ends them.
+ * is whole lines; lines pasted at the title's start go before it too. Lines
+ * pasted into a title split it as Enter does (see `splitTitle`): the first line
+ * joins the title, the rest start the body (or follow a closed toggle), and the
+ * title's text after the paste ends them.
  */
 const pasteIntoToggle = EditorState.transactionFilter.of((tr) => {
   if (!tr.docChanged || !(tr.isUserEvent("input.paste") || tr.isUserEvent("input.drop"))) return tr;
@@ -629,11 +633,12 @@ const typing = EditorView.inputHandler.of((view, from, to, text) => {
   return spec !== null;
 });
 
+/** The filters that keep toggles whole, without the keys and view parts; for tests. */
+export const toggleFilters: Extension = [wholeToggleSelection, keepTags, pasteIntoToggle];
+
 /**
  * Everything toggles need in the editor. The keys come before the markdown
  * keymap (Enter continuing a list, say); outside a toggle they pass.
  */
-/** The filters that keep toggles whole, without the keys and view parts; for tests. */
-export const toggleFilters: Extension = [wholeToggleSelection, keepTags, pasteIntoToggle];
 
 export const toggles: Extension = [Prec.highest(keymap.of(detailsBindings)), toggleFilters, atomicTagsPlugin, typing];

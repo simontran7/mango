@@ -1,5 +1,21 @@
 /* The file tree: rows, icons, name boxes, drag and drop, and its right-click menu. */
 
+/* The sidebar is navy with white names and pale teal icons, as in Bear. It
+   sets the theme's variables for everything inside it. */
+#sidebar {
+  --text: #ffffff;
+  --muted: #a9c3d3;
+  --accent: #9fd6e4;
+  --accent-soft: rgba(255, 255, 255, 0.09);
+  --border: rgba(255, 255, 255, 0.14);
+  --bg-raised: var(--side-input);
+  background: var(--side-bg);
+  color: var(--text);
+}
+#sidebar .tree-row { width: calc(100% - 8px); border-radius: 0 6px 6px 0; }
+/* Only the open file is filled; a row that's just selected (a folder, say) is faint. */
+#sidebar .tree-row.active { background: var(--side-selected); color: var(--text); }
+
 /* File tree, after VS Code's explorer */
 #tree { flex: 1; overflow: auto; padding: 4px 0 24px; font-size: 16px; }
 #tree ul { list-style: none; margin: 0; padding: 0; }
@@ -14,16 +30,12 @@
   border: 1px solid transparent;
   border-radius: 0;
 }
-.tree-row:hover { background: var(--accent-soft); }
-.tree-row.selected { background: var(--accent-soft); }
-.tree-row.active { color: var(--accent); }
+.tree-row:hover, .tree-row.selected { background: var(--accent-soft); }
 #tree:focus-within .tree-row.selected, .tree-row:focus-visible { border-color: var(--accent); outline: none; }
-.tree-icon { flex: 0 0 17px; height: 17px; margin: 0 4px 0 2px; display: flex; color: var(--muted); }
-.tree-row.active .tree-icon { color: var(--accent); }
+.tree-icon { flex: 0 0 17px; height: 17px; margin: 0 4px 0 2px; display: flex; color: var(--accent); }
+.tree-icon svg { width: 17px; height: 17px; }
 .tree-asset { color: var(--muted); }
-/* File-type icon colors: notes stay neutral; PDFs red, images teal. */
-.icon-pdf { color: #c0564f; }
-.icon-image { color: #4f8f8a; }
+/* File types in the breadcrumbs: notes stay neutral; PDFs red, images teal. */
 .crumb.icon-pdf svg { color: #c0564f; }
 .crumb.icon-image svg { color: #4f8f8a; }
 /* Drag and drop: the folder a drop lands in, or the whole tree for the root. */
@@ -42,7 +54,7 @@
   pointer-events: none;
 }
 .tree-input { display: flex; align-items: center; height: 30px; padding-right: 8px; }
-/* The name box: rounded, with a soft olive focus ring, where the label would be. */
+/* The name box: rounded, with a soft focus ring, where the label would be. */
 .tree-input input {
   flex: 1;
   min-width: 0;
@@ -80,5 +92,5 @@
 .context-item.danger { color: rgb(var(--caution)); }
 .context-item.danger:hover { background: color-mix(in srgb, rgb(var(--caution)) 12%, transparent); }
 
-/* Tree icons drawn at 16 scale up with the 17px slot. */
-.tree-icon svg { width: 17px; height: 17px; }
+/* Home, with no folder open: nothing to add to or search. */
+#app.no-folder .tree-actions, #app.no-folder #search-button { display: none; }

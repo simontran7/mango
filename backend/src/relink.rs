@@ -7,52 +7,34 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-use crate::folder::{join, parent_dir};
+use crate::folder::{join, parent_dir, relative_from};
+use crate::markdown::{decode_path, encode_path, lines_with_code};
 
 /// `](target` of a markdown link or image; the target stops at space or `)`.
-static MD_TARGET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\]\()([^)\s<>]+)").unwrap());
+static MD_TARGET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?<before>\]\()(?<target>[^)\s<>]+)(?<after>)").unwrap());
 /// `src="target"` of an `<img>` tag.
-static IMG_SRC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(<img\b[^>]*?\bsrc\s*=\s*")([^"]+)(")"#).unwrap());
+static IMG_SRC: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?<before><img\b[^>]*?\bsrc\s*=\s*")(?<target>[^"]+)(?<after>")"#).unwrap());
 static SCHEME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.-]*:").unwrap());
 
-/// The path from folder `from` to file `to`, both root-relative.
-fn relative(from: &str, to: &str) -> String {
-    let from: Vec<&str> = from.split('/').filter(|p| !p.is_empty()).collect();
-    let to: Vec<&str> = to.split('/').filter(|p| !p.is_empty()).collect();
-    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
-    let mut parts = vec![".."; from.len() - common];
-    parts.extend(&to[common..]);
-    parts.join("/")
+/// Files that moved, as the links to them see it.
+pub struct Moves<'a> {
+    /// Returns the new path of a file that moved.
+    pub moved: &'a dyn Fn(&str) -> Option<String>,
+    /// Returns whether a file existed before the move.
+    pub exists: &'a dyn Fn(&str) -> bool,
 }
 
-/// Returns the folder-relative path a link target in note `note` points to,
-/// or None for URLs, anchors, absolute paths and links leaving the root.
-fn resolve(target: &str, note: &str) -> Option<(String, Option<String>, bool)> {
-    if target.starts_with('#') || target.starts_with('/') || SCHEME.is_match(target) {
-        return None;
-    }
-    let (path, fragment) = match target.split_once('#') {
-        Some((p, f)) => (p, Some(f.to_string())),
-        None => (target, None),
-    };
-    let encoded = path.contains("%20");
-    Some((join(parent_dir(note), &path.replace("%20", " "))?, fragment, encoded))
-}
-
-/// Splits `content` into lines, each with whether it's in (or fences) a code block.
-fn lines_with_code(content: &str) -> impl Iterator<Item = (&str, bool)> {
-    let mut fence: Option<&str> = None;
-    content.split_inclusive('\n').map(move |line| {
-        let trimmed = line.trim_start();
-        let marker = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m));
-        match (fence, marker) {
-            (None, Some(m)) => fence = Some(m),
-            (Some(open), Some(m)) if open == m => fence = None,
-            (Some(_), _) => {}
-            (None, None) => return (line, false),
-        }
-        (line, true)
-    })
+/// A relative link target, taken apart.
+struct Target<'a> {
+    /// The path as written, its `%` escapes decoded.
+    written: String,
+    /// The folder-relative path it points to.
+    path: String,
+    /// What follows the `#`, if anything.
+    fragment: Option<&'a str>,
+    /// Whether the path was written with `%` escapes.
+    encoded: bool,
 }
 
 /// Returns the folder-relative paths that the links and images of note `note` point to.
@@ -63,9 +45,7 @@ pub fn targets(content: &str, note: &str) -> Vec<String> {
             continue;
         }
         for caps in MD_TARGET.captures_iter(line).chain(IMG_SRC.captures_iter(line)) {
-            if let Some((path, _, _)) = resolve(&caps[2], note) {
-                out.push(path);
-            }
+            out.extend(Target::parse(&caps["target"], note).map(|target| target.path));
         }
     }
     out.sort();
@@ -73,70 +53,62 @@ pub fn targets(content: &str, note: &str) -> Vec<String> {
     out
 }
 
-/// The new text for one link target, or None to leave it.
-fn retarget(
-    target: &str,
-    old_note: &str,
-    new_note: &str,
-    moved: &dyn Fn(&str) -> Option<String>,
-    exists: &dyn Fn(&str) -> bool,
-) -> Option<String> {
-    let (old_abs, fragment, encoded) = resolve(target, old_note)?;
-    let decoded = target.split('#').next().unwrap_or_default().replace("%20", " ");
-    let new_abs = match moved(&old_abs) {
-        Some(to) => to,
-        None if exists(&old_abs) => old_abs,
-        None => return None,
+/// Returns `content`, a note that was at `old_note` and is now at `new_note`
+/// (the same path when only its targets moved), with its links fixed. None
+/// when nothing changed.
+pub fn rewrite(content: &str, old_note: &str, new_note: &str, moves: &Moves) -> Option<String> {
+    let fix = |caps: &Captures| match retarget(&caps["target"], old_note, new_note, moves) {
+        Some(target) => format!("{}{target}{}", &caps["before"], &caps["after"]),
+        None => caps[0].to_string(),
     };
-    let mut rel = relative(parent_dir(new_note), &new_abs);
-    if rel == decoded {
-        return None;
-    }
-    if encoded {
-        rel = rel.replace(' ', "%20");
-    }
-    Some(match fragment {
-        Some(f) => format!("{rel}#{f}"),
-        None => rel,
-    })
-}
-
-/// `content` of a note that was at `old_note` and is now at `new_note`
-/// (the same path when only its targets moved), with links fixed. None when
-/// nothing changed.
-pub fn rewrite(
-    content: &str,
-    old_note: &str,
-    new_note: &str,
-    moved: &dyn Fn(&str) -> Option<String>,
-    exists: &dyn Fn(&str) -> bool,
-) -> Option<String> {
     let mut out = String::with_capacity(content.len());
-    let mut changed = false;
     for (line, code) in lines_with_code(content) {
         if code {
             out.push_str(line);
-            continue;
+        } else {
+            out.push_str(&IMG_SRC.replace_all(&MD_TARGET.replace_all(line, fix), fix));
         }
-        let fix = |caps: &Captures, target: usize| -> String {
-            let t = &caps[target];
-            match retarget(t, old_note, new_note, moved, exists) {
-                Some(new) => {
-                    let whole = &caps[0];
-                    let start = caps.get(target).unwrap().start() - caps.get(0).unwrap().start();
-                    format!("{}{}{}", &whole[..start], new, &whole[start + t.len()..])
-                }
-                None => caps[0].to_string(),
-            }
-        };
-        let step = MD_TARGET.replace_all(line, |c: &Captures| fix(c, 2));
-        let step = IMG_SRC.replace_all(&step, |c: &Captures| fix(c, 2));
-        if step != line {
-            changed = true;
-        }
-        out.push_str(&step);
     }
-    changed.then_some(out)
+    (out != content).then_some(out)
+}
+
+/// Returns the new text for one link target, or None to leave it.
+fn retarget(target: &str, old_note: &str, new_note: &str, moves: &Moves) -> Option<String> {
+    let target = Target::parse(target, old_note)?;
+    let path = match (moves.moved)(&target.path) {
+        Some(to) => to,
+        None if (moves.exists)(&target.path) => target.path,
+        None => return None,
+    };
+    let mut link = relative_from(parent_dir(new_note), &path);
+    if link == target.written {
+        return None;
+    }
+    if target.encoded {
+        link = encode_path(&link);
+    }
+    Some(match target.fragment {
+        Some(fragment) => format!("{link}#{fragment}"),
+        None => link,
+    })
+}
+
+impl<'a> Target<'a> {
+    /// Takes apart the link target `href` in note `note`; None for URLs,
+    /// anchors, absolute paths and links leaving the root.
+    fn parse(href: &'a str, note: &str) -> Option<Self> {
+        if href.starts_with(['#', '/']) || SCHEME.is_match(href) {
+            return None;
+        }
+        let (raw, fragment) = match href.split_once('#') {
+            Some((path, fragment)) => (path, Some(fragment)),
+            None => (href, None),
+        };
+        let written = decode_path(raw).into_owned();
+        let path = join(parent_dir(note), &written)?;
+        let encoded = written != raw;
+        Some(Self { written, path, fragment, encoded })
+    }
 }
 
 #[cfg(test)]
@@ -146,7 +118,7 @@ mod tests {
     fn run(content: &str, old: &str, new: &str, moves: &[(&str, &str)], files: &[&str]) -> Option<String> {
         let moved = |p: &str| moves.iter().find(|(a, _)| *a == p).map(|(_, b)| b.to_string());
         let exists = |p: &str| files.contains(&p);
-        rewrite(content, old, new, &moved, &exists)
+        rewrite(content, old, new, &Moves { moved: &moved, exists: &exists })
     }
 
     #[test]
@@ -159,10 +131,7 @@ mod tests {
     fn a_moved_note_keeps_its_own_links_and_images() {
         let text = "![a](images/a.png) [b](b.md#top) <img src=\"images/a.png\" width=\"300\">\n";
         let out = run(text, "x.md", "sub/x.md", &[("x.md", "sub/x.md")], &["images/a.png", "b.md"]);
-        assert_eq!(
-            out.as_deref(),
-            Some("![a](../images/a.png) [b](../b.md#top) <img src=\"../images/a.png\" width=\"300\">\n")
-        );
+        assert_eq!(out.as_deref(), Some("![a](../images/a.png) [b](../b.md#top) <img src=\"../images/a.png\" width=\"300\">\n"));
     }
 
     #[test]
@@ -178,9 +147,12 @@ mod tests {
     }
 
     #[test]
-    fn encoded_spaces_stay_encoded() {
+    fn encoded_paths_stay_encoded() {
         let out = run("[n](my%20note.md)\n", "a.md", "a.md", &[("my note.md", "d/my note.md")], &[]);
         assert_eq!(out.as_deref(), Some("[n](d/my%20note.md)\n"));
+        // As the app itself links a pasted image.
+        let out = run("<img src=\"caf%C3%A9.png\">\n", "a.md", "a.md", &[("café.png", "images/café.png")], &[]);
+        assert_eq!(out.as_deref(), Some("<img src=\"images/caf%C3%A9.png\">\n"));
     }
 
     /// Runs each case under `fixtures/relink`: `case.txt` names the note
@@ -206,7 +178,8 @@ mod tests {
             }
             let (old, new) = note.unwrap();
             let input = read("input.md");
-            let output = rewrite(&input, &old, &new, &|p| moved.get(p).cloned(), &|p| exists.contains(p)).unwrap_or(input);
+            let moves = Moves { moved: &|p| moved.get(p).cloned(), exists: &|p| exists.contains(p) };
+            let output = rewrite(&input, &old, &new, &moves).unwrap_or(input);
             assert_eq!(output, read("expected.md"), "case {case:?}");
         }
     }

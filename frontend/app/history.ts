@@ -63,6 +63,12 @@ class OpenHistory {
     return new OpenHistory(path, entries);
   }
 
+  /** Removes the text it drew, or the next note's would be drawn below it. */
+  destroy(): void {
+    this.diffView?.destroy();
+    this.diffView = null;
+  }
+
   /** Shows entry `index`; out of range does nothing. */
   select(index: number): void {
     if (index < 0 || this.entries.length <= index) return;
@@ -198,7 +204,10 @@ async function toggleHistory(): Promise<void> {
   if (!path) return;
   try {
     await save();
-    open = await OpenHistory.load(path, view.state.doc.toString());
+    const loaded = await OpenHistory.load(path, view.state.doc.toString());
+    // Another note was opened meanwhile, or a second click opened this one's history.
+    if (current !== path || open) return;
+    open = loaded;
     $("editor-row").hidden = true;
     $("history-view").hidden = false;
     $("history-button").classList.add("active");
@@ -213,12 +222,13 @@ async function toggleHistory(): Promise<void> {
 function closeHistory(): void {
   if (!open) return;
   hideHistory();
-  showEditor(true);
+  showEditor();
   view.focus();
 }
 
 /** Hides the history without touching the editor, as when another note opens. */
 function hideHistory(): void {
+  open?.destroy();
   open = null;
   $("history-view").hidden = true;
   $("history-button").classList.remove("active");

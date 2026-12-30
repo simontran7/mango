@@ -16,8 +16,8 @@ use serde::Serialize;
 use crate::folder;
 use crate::history::{History, Version};
 use crate::index::{Index, Tree};
-use crate::relink;
-use crate::state::{hash, Result};
+use crate::relink::{self, Moves};
+use crate::state::{Result, hash};
 
 /// Starts the error a save returns when the file changed on disk since the
 /// app last read or wrote it, so the frontend can offer to keep either version.
@@ -73,14 +73,17 @@ impl OpenFolder {
         Self { root, index, known: HashMap::new(), history, last_trashed: None, _watcher: watcher }
     }
 
+    /// Returns the folder's absolute path.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
+    /// Returns what the frontend gets on opening the folder.
     pub fn info(&self) -> FolderInfo {
         FolderInfo { root: self.root.to_string_lossy().into_owned(), tree: self.index.tree() }
     }
 
+    /// Returns what the file tree shows.
     pub fn tree(&self) -> Tree {
         self.index.tree()
     }
@@ -155,11 +158,12 @@ impl OpenFolder {
         if file.exists() {
             return Err(format!("{path} already exists"));
         }
-        let title = Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let title = folder::file_stem(Path::new(&path));
         self.save_note(&path, &file, &format!("# {title}\n\n")).map_err(|e| format!("can't create {path}: {e}"))?;
         Ok(path)
     }
 
+    /// Creates an empty folder. Fails if it already exists.
     pub fn create_folder(&mut self, path: &str) -> Result<()> {
         let dir = self.resolve(path)?;
         if dir.exists() {
@@ -205,28 +209,21 @@ impl OpenFolder {
         if to_abs.exists() && from.to_lowercase() != to.to_lowercase() {
             return Err(format!("{to} already exists"));
         }
-        let is_dir = from_abs.is_dir();
-        let prefix = format!("{from}/");
-        if is_dir && to.starts_with(&prefix) {
+        if from_abs.is_dir() && to.starts_with(&format!("{from}/")) {
             return Err("can't move a folder into itself".into());
         }
 
-        // Every file that moves, old path to new, and what existed before.
-        let mut known: HashSet<String> = self.index.list().into_iter().map(|n| n.path).collect();
-        known.extend(self.index.assets().iter().cloned());
-        let moved: HashMap<String, String> = known
+        let existing = self.file_paths();
+        let moved: HashMap<String, String> = existing
             .iter()
-            .filter_map(|p| {
-                if is_dir {
-                    p.strip_prefix(&prefix).map(|rest| (p.clone(), format!("{to}/{rest}")))
-                } else {
-                    (p == from).then(|| (p.clone(), to.to_string()))
-                }
+            .filter_map(|path| {
+                let rest = path.strip_prefix(from)?;
+                (rest.is_empty() || rest.starts_with('/')).then(|| (path.clone(), format!("{to}{rest}")))
             })
             .collect();
-        let moved_paths: HashSet<String> = moved.keys().cloned().collect();
-        let mut affected: Vec<String> = self.index.linking_to(&moved_paths);
-        affected.extend(moved.keys().filter(|p| folder::is_note(p)).cloned());
+        // Found before the index changes: the notes whose links may break.
+        let mut affected = self.index.linking_to(&moved.keys().cloned().collect());
+        affected.extend(moved.keys().filter(|path| folder::is_note(path)).cloned());
         affected.sort();
         affected.dedup();
 
@@ -237,25 +234,11 @@ impl OpenFolder {
         }
         self.index.rename(from, to);
         for (old, new) in &moved {
-            if let Some(h) = self.known.remove(old) {
-                self.known.insert(new.clone(), h);
+            if let Some(hash) = self.known.remove(old) {
+                self.known.insert(new.clone(), hash);
             }
         }
-
-        let lookup = |p: &str| moved.get(p).cloned();
-        let exists = |p: &str| known.contains(p);
-        for old in &affected {
-            let new = moved.get(old).unwrap_or(old);
-            let file = self.root.join(new);
-            let Ok(content) = fs::read_to_string(&file) else { continue };
-            let Some(fixed) = relink::rewrite(&content, old, new, &lookup, &exists) else { continue };
-            // A version from before the rewrite, so the note's own history can undo it.
-            if let Err(e) = self.history.keep(new, &content, true) {
-                eprintln!("warning: can't keep a version of {new}: {e}");
-            }
-            self.save_note(new, &file, &fixed).map_err(|e| format!("moved, but can't update links in {new}: {e}"))?;
-        }
-        Ok(())
+        self.fix_links(&affected, &moved, &existing)
     }
 
     /// Drops `path`, just moved to the Trash, from the index, and remembers
@@ -293,16 +276,12 @@ impl OpenFolder {
         let note_dir = folder::parent_dir(note);
         // Already inside the folder: link to it where it is instead of copying.
         if let Some(rel) = folder::relative(&self.root, picked) {
-            return Ok(match rel.strip_prefix(&format!("{note_dir}/")) {
-                Some(from_note) if !note_dir.is_empty() => from_note.to_string(),
-                _ => rel,
-            });
+            return Ok(folder::relative_from(note_dir, &rel));
         }
         let images = if note_dir.is_empty() { "images".to_string() } else { format!("{note_dir}/images") };
         let dir = self.resolve(&images)?;
         fs::create_dir_all(&dir).map_err(|e| format!("can't create {images}: {e}"))?;
-        let picked_name = picked.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let name = free_name(&dir, &picked_name, "image");
+        let name = free_name(&dir, &folder::file_name(picked), "image");
         fs::copy(picked, dir.join(&name)).map_err(|e| format!("can't copy the image: {e}"))?;
         self.index.add_folder(&images);
         self.index.add_asset(&format!("{images}/{name}"));
@@ -372,6 +351,29 @@ impl OpenFolder {
         FolderChange { changed, removed, folders }
     }
 
+    /// Fixes the links in the notes `affected` (by their old paths) after a
+    /// move: `moved` maps old paths to new, and `existing` held every file before it.
+    fn fix_links(&mut self, affected: &[String], moved: &HashMap<String, String>, existing: &HashSet<String>) -> Result<()> {
+        let moves = Moves { moved: &|path| moved.get(path).cloned(), exists: &|path| existing.contains(path) };
+        for old in affected {
+            let new = moved.get(old).unwrap_or(old);
+            let file = self.root.join(new);
+            let Ok(content) = fs::read_to_string(&file) else { continue };
+            let Some(fixed) = relink::rewrite(&content, old, new, &moves) else { continue };
+            // A version from before the rewrite, so the note's own history can undo it.
+            if let Err(e) = self.history.keep(new, &content, true) {
+                eprintln!("warning: can't keep a version of {new}: {e}");
+            }
+            self.save_note(new, &file, &fixed).map_err(|e| format!("moved, but can't update links in {new}: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// Returns the folder-relative paths of every note and asset.
+    fn file_paths(&self) -> HashSet<String> {
+        self.index.list().into_iter().map(|n| n.path).chain(self.index.assets().iter().cloned()).collect()
+    }
+
     /// Writes a note atomically, noting it as this app's own write, and indexes it.
     fn save_note(&mut self, rel: &str, file: &Path, content: &str) -> io::Result<()> {
         folder::write_atomic(file, content)?;
@@ -400,6 +402,7 @@ impl OpenFolder {
         }
     }
 
+    /// Indexes a file that appeared or changed.
     fn add_file(&mut self, path: &Path, rel: String, change: &mut FolderChange) {
         if !folder::is_note(&rel) {
             self.index.add_asset(&rel);
@@ -416,6 +419,7 @@ impl OpenFolder {
         }
     }
 
+    /// Drops a note, file or folder that went from the index.
     fn remove_path(&mut self, rel: String, change: &mut FolderChange) {
         if self.index.remove_folder(&rel) {
             let prefix = format!("{rel}/");
@@ -433,6 +437,7 @@ impl OpenFolder {
 }
 
 impl FolderChange {
+    /// Returns whether nothing changed.
     pub fn is_empty(&self) -> bool {
         self.changed.is_empty() && self.removed.is_empty() && !self.folders
     }
@@ -547,6 +552,17 @@ mod tests {
         assert!(f.note_paths().is_empty());
         assert_eq!(f.undo_delete().unwrap().as_deref(), Some("d"));
         assert_eq!(f.note_paths(), ["d/a.md"]);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_image_already_in_the_folder_is_linked_from_the_note() {
+        let (mut f, base) = open("import", &[("life/a.md", ""), ("images/x.png", "")]);
+        let image = f.resolve("images/x.png").unwrap();
+        assert_eq!(f.import_image(&image, "life/a.md").unwrap(), "../images/x.png");
+        assert_eq!(f.import_image(&image, "a.md").unwrap(), "images/x.png");
+        fs::write(base.join("y.png"), "").unwrap();
+        assert_eq!(f.import_image(&base.join("y.png"), "life/a.md").unwrap(), "images/y.png");
         fs::remove_dir_all(base).unwrap();
     }
 

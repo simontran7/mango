@@ -7,8 +7,10 @@ use std::sync::Mutex;
 
 use crate::open_folder::OpenFolder;
 
+/// What a command returns: a value, or an error to show the user.
 pub type Result<T> = std::result::Result<T, String>;
 
+/// The open folder, if any, shared by the commands and the watcher.
 #[derive(Default)]
 pub struct AppState(Mutex<Option<OpenFolder>>);
 
@@ -19,8 +21,9 @@ impl AppState {
         Ok(self.0.lock().map_err(|e| e.to_string())?.replace(folder))
     }
 
-    pub fn is_open(&self) -> Result<bool> {
-        Ok(self.0.lock().map_err(|e| e.to_string())?.is_some())
+    /// Runs `f` on the open folder and returns what it does; `None` if none is open.
+    pub fn if_open<T>(&self, f: impl FnOnce(&OpenFolder) -> T) -> Result<Option<T>> {
+        Ok(self.0.lock().map_err(|e| e.to_string())?.as_ref().map(f))
     }
 
     /// Runs `f` on the open folder; an error if none is open.

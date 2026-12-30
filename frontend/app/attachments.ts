@@ -3,11 +3,11 @@
 // the markup to insert, or null when nothing was saved.
 
 import { api } from "../api";
-import { baseName, dirOf } from "../util";
+import { bare, baseName, childPath, dirOf, encodePath } from "../util";
 import { reportError } from "./header";
 
 /** `images/` beside `note`, where pasted and dropped images go. */
-const imagesDir = (note: string) => (dirOf(note) ? `${dirOf(note)}/images` : "images");
+const imagesDir = (note: string) => childPath(dirOf(note), "images");
 
 const imageTag = (src: string) => `<img src="${src.replace(/"/g, "&quot;")}" alt="" width="480">`;
 
@@ -16,13 +16,13 @@ const bytes = async (file: File) => new Uint8Array(await file.arrayBuffer());
 /** A pasted image: screenshots arrive as "image.png" and get a dated name. */
 export async function savePastedImage(note: string, file: File): Promise<string | null> {
   const ext = file.type.split("/")[1]?.replace("jpeg", "jpg").replace("svg+xml", "svg") || "png";
-  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-  const given = file.name && !/^image\.\w+$/i.test(file.name) ? file.name : `pasted-image-${stamp}.${ext}`;
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "_").slice(0, 15);
+  const given = file.name && !/^image\.\w+$/i.test(file.name) ? file.name : `pasted_image_${stamp}.${ext}`;
   // A clipboard name without an extension would save as a file nothing knows is an image.
   const name = /\.\w+$/.test(given) ? given : `${given}.${ext}`;
   try {
     const saved = await api.saveFile(imagesDir(note), name, await bytes(file));
-    return imageTag(encodeURI(relativeToNote(note, saved)));
+    return imageTag(encodePath(relativeToNote(note, saved)));
   } catch (error) {
     reportError(error);
     return null;
@@ -36,10 +36,10 @@ export async function saveDroppedFile(note: string, file: File): Promise<string 
   try {
     const saved = await api.saveFile(isImage ? imagesDir(note) : dirOf(note), file.name || "file", await bytes(file));
     const rel = relativeToNote(note, saved);
-    const url = encodeURI(rel);
+    const url = encodePath(rel);
     if (isImage) return imageTag(url);
     if (isPdf) return `![](${url})`;
-    return `[${baseName(rel).replace(/\.md$/i, "")}](${url})`;
+    return `[${bare(baseName(rel))}](${url})`;
   } catch (error) {
     reportError(error);
     return null;

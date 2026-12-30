@@ -7,7 +7,7 @@ import { pref, setPref } from "./prefs";
 import { outline, view } from "./session";
 
 /** Reading mode (Obsidian's "reading view"): everything rendered, read-only. */
-export function setReading(on: boolean): void {
+function setReading(on: boolean): void {
   setPref("reading", on);
   view.dispatch({ effects: readingMode.reconfigure(readingExtension(on)) });
   const button = $("mode-toggle");

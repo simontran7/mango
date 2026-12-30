@@ -13,6 +13,11 @@
 @font-face { font-family: "Cascadia Code"; src: url("/fonts/cascadia-code-italic-latin.woff2") format("woff2"); font-weight: 200 700; font-style: italic; }
 
 :root {
+  /* The sidebar, navy in light and dark as in Bear (see sidebar.css). */
+  --side-bg: #24425a;
+  --side-selected: #3b6b8f;
+  --side-input: #1b3347;
+
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, Cantarell, "Noto Sans", sans-serif;
   --font-body: "Latin Modern Sans", system-ui, sans-serif;
   --font-mono: "Cascadia Code", ui-monospace, monospace;
@@ -22,15 +27,14 @@
   --bg-pane: #f6f6f6;
   --bg-raised: #ffffff;
   --bg-code: #fafafa;
-  --text: #222222;
+  --text: #3b475c;
   --muted: #8a8a8a;
   --border: #e4e4e4;
   --list-guide: #dddddd;
-  --accent: #8a8f5c;
-  --accent-soft: rgba(138, 143, 92, 0.14);
-  --unresolved: #a0662a;
+  --accent: #4467a0;
+  --accent-soft: rgba(68, 103, 160, 0.12);
   /* See-through: the selection layer sits above the text, which shows through it. */
-  --selection: rgba(138, 143, 92, 0.3);
+  --selection: rgba(68, 103, 160, 0.25);
 
   --hl-keyword: #0033b3;
   --hl-string: #067d17;
@@ -40,11 +44,11 @@
   --hl-type: #080808;
   --hl-punct: #080808;
 
-  --heading: var(--text);
+  --heading: var(--accent);
   --warning-hl: #f5c542;
-  /* Links in the bullets' olive (the accent), fading lighter on hover as on willzahary.com. */
+  /* Links in the bullets' blue (the accent), fading lighter on hover as on willzahary.com. */
   --link: var(--accent);
-  --link-hover: #b5b98c;
+  --link-hover: #8ba6d0;
   --inline-code-text: #222222;
   --code-text: #080808;
   --code-bg: transparent;
@@ -57,8 +61,8 @@
   --important: 130, 80, 223;
   --warning: 154, 103, 0;
   --caution: 209, 36, 47;
-  --env-definition: #8a8f5c;
-  --env-definition-bg: #f3f4ec;
+  --env-definition: #4467a0;
+  --env-definition-bg: #eef2f9;
   --env-title-text: #ffffff;
 
   --code-border: #e4e4e4;
@@ -69,6 +73,9 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --side-bg: #1a2f40;
+    --side-selected: #2f5673;
+    --side-input: #132431;
     --bg: #1e1e1e;
     --bg-pane: #262626;
     --bg-raised: #2a2a2a;
@@ -77,10 +84,9 @@
     --muted: #808080;
     --border: #333333;
     --list-guide: #3d3d3d;
-    --accent: #a9ae7a;
-    --accent-soft: rgba(169, 174, 122, 0.16);
-    --unresolved: #d39a5c;
-    --selection: rgba(169, 174, 122, 0.3);
+    --accent: #8fb0e0;
+    --accent-soft: rgba(143, 176, 224, 0.16);
+    --selection: rgba(143, 176, 224, 0.3);
 
     --hl-keyword: #cf8e6d;
     --hl-string: #6aab73;
@@ -95,12 +101,12 @@
     --important: 171, 125, 248;
     --warning: 210, 153, 34;
     --caution: 248, 81, 73;
-    --env-definition: #62664a;
-    --env-definition-bg: #25261f;
+    --env-definition: #3f5c8a;
+    --env-definition-bg: #20262f;
     --env-title-text: #f3f1ee;
 
     --link: var(--accent);
-    --link-hover: #cfd2a6;
+    --link-hover: #bfd2f0;
     --inline-code-text: #bcbec4;
     --code-text: #bcbec4;
     --code-bg: #1e1f22;

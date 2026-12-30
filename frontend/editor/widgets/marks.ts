@@ -6,6 +6,7 @@ import { EditorView, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { enclosingSummary, toggleDetails } from "../details";
 import { CALLOUT_ICONS } from "../icons";
+import { unquote } from "../../util";
 import { SourceWidget } from "./base";
 
 /**
@@ -150,7 +151,8 @@ function codeAt(view: EditorView, pos: number): string | null {
     if (node.name !== "FencedCode") continue;
     const text = node.getChild("CodeText");
     if (!text) return "";
-    return view.state.sliceDoc(text.from, text.to).replace(/^\s*>\s?/gm, (m) => (node!.parent?.name === "Blockquote" ? "" : m));
+    const code = view.state.sliceDoc(text.from, text.to);
+    return node.parent?.name === "Blockquote" ? unquote(code) : code;
   }
   return null;
 }
@@ -189,6 +191,34 @@ export class ListIndentWidget extends WidgetType {
   }
 }
 
+/** A covered strip with a hint: the hint on the tape, in place of the answer. */
+export class TapeHintWidget extends WidgetType {
+  constructor(
+    readonly hint: string,
+    /** Where the strip starts, for the click that peels it (see tape.ts). */
+    readonly from: number,
+  ) {
+    super();
+  }
+
+  eq(other: TapeHintWidget): boolean {
+    return other.hint === this.hint && other.from === this.from;
+  }
+
+  toDOM(): HTMLElement {
+    const dom = document.createElement("span");
+    dom.className = "cm-tape cm-tape-hint";
+    dom.dataset.tape = String(this.from);
+    dom.textContent = this.hint;
+    return dom;
+  }
+
+  /** The editor handles clicks, so that one while editing puts the cursor at the strip and shows its source. */
+  ignoreEvent(): boolean {
+    return false;
+  }
+}
+
 /**
  * A list bullet as beamer's [circle] item draws it: a dot the size of the math
  * `$\bullet$` glyph, in the structure color; smaller for nested items. It's a
@@ -217,6 +247,11 @@ export class BulletWidget extends WidgetType {
     dot.style.marginLeft = `${BULLET_CENTER_EM - BULLET_DOT_EM / 2}em`;
     dom.append(dot);
     return dom;
+  }
+
+  /** The editor places the cursor for a click on it, as anywhere left of the text (see edgeClicks.ts). */
+  ignoreEvent(): boolean {
+    return false;
   }
 }
 

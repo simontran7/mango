@@ -1,22 +1,26 @@
 // A selection never splits a pair of hidden markdown marks. Live preview hides
-// `**`, `_`, `~~`, backticks and a link's `](url)`, so a drag that ends at the
+// `**`, `_`, `~~`, `{{`, backticks and a link's `](url)`, so a drag that ends at the
 // end of bold text can stop before the hidden closing `**` while it holds the
 // opening one, and cutting it leaves a stray `**` behind. The same goes for a
 // line's hidden prefix (`## `, a bullet, `> `): a selection that starts where
 // the line's text starts and runs on past the line takes the prefix too, as
-// Notion takes the whole block.
+// Notion takes the whole block. One that takes in a checkbox takes the hidden
+// `- ` before it, which would be left behind as a bullet.
 
 import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState, type SelectionRange } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 
 /** A line's markdown prefix: heading marks, list markers and checkboxes, quote marks. */
-const PREFIX = /^(?:\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|>\s?))+/;
+export const PREFIX = /^(?:\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|>\s?))+/;
 
-const PAIRED = new Set(["Emphasis", "StrongEmphasis", "Strikethrough", "InlineCode"]);
+/** A checklist item's prefix; group 1 is what hides before its box. */
+const TASK = /^((?:\s|>)*(?:[-*+]|\d+[.)])\s+)\[[ xX]\]\s+/;
+
+const PAIRED = new Set(["Emphasis", "StrongEmphasis", "Strikethrough", "InlineCode", "Tape"]);
 
 /** The visible text of an inline node whose marks hide, or null for other nodes. */
-function visibleText(node: SyntaxNode): { from: number; to: number } | null {
+export function visibleText(node: SyntaxNode): { from: number; to: number } | null {
   const open = node.firstChild;
   if (!open?.name.endsWith("Mark")) return null;
   if (PAIRED.has(node.name)) {
@@ -55,14 +59,37 @@ export function widenOverMarks(state: EditorState, range: SelectionRange): Selec
   const line = state.doc.lineAt(from);
   const prefix = PREFIX.exec(line.text)?.[0].length ?? 0;
   if (from > line.from && from <= line.from + prefix && to > line.to) from = line.from;
+  const task = TASK.exec(line.text);
+  // Up to the box's `[`, with some of the box or text after it taken.
+  if (task && from > line.from && from <= line.from + task[1].length && to > line.from + task[1].length) {
+    from = line.from;
+    to = Math.max(to, line.from + task[0].length);
+  }
+  // Ending before a box takes none of its line.
+  const last = state.doc.lineAt(to);
+  const lastTask = TASK.exec(last.text);
+  if (lastTask && from < last.from && to <= last.from + lastTask[1].length) to = last.from;
   if (from === range.from && to === range.to) return range;
   return range.head < range.anchor ? EditorSelection.range(to, from) : EditorSelection.range(from, to);
+}
+
+/**
+ * Returns `range` past its line's prefix when a key shrinks it from the line's
+ * start, or null. Widened again, it would never get past the prefix.
+ */
+function shrunkPastPrefix(state: EditorState, before: SelectionRange, range: SelectionRange): SelectionRange | null {
+  const line = state.doc.lineAt(range.from);
+  const text = line.from + (PREFIX.exec(line.text)?.[0].length ?? 0);
+  const shrinks = range.head < range.anchor && before.anchor === range.anchor && before.head === line.from && line.from < range.head;
+  return shrinks && range.head < text && text < range.anchor ? EditorSelection.range(range.anchor, text) : null;
 }
 
 export const wholeMarks = EditorState.transactionFilter.of((tr) => {
   if (!tr.selection) return tr;
   const state = tr.state;
-  const ranges = state.selection.ranges.map((r) => widenOverMarks(state, r));
+  const byKey = !tr.docChanged && !tr.isUserEvent("select.pointer");
+  const before = tr.startState.selection.main;
+  const ranges = state.selection.ranges.map((r) => (byKey && shrunkPastPrefix(state, before, r)) || widenOverMarks(state, r));
   if (ranges.every((r, i) => r === state.selection.ranges[i])) return tr;
   return [tr, { selection: EditorSelection.create(ranges, state.selection.mainIndex), sequential: true }];
 });

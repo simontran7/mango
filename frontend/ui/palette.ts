@@ -19,12 +19,10 @@ const root = document.getElementById("palette")!;
 const input = document.getElementById("palette-input") as HTMLInputElement;
 const list = document.getElementById("palette-list")!;
 
+/** Closes the palette that's open, if any. */
 let close: (() => void) | null = null;
 
-export function isPaletteOpen(): boolean {
-  return close !== null;
-}
-
+/** Opens the overlay over what `source` offers, with `initial` typed in. */
 export function openPalette<T extends PaletteItem>(source: PaletteSource<T>, initial = ""): void {
   close?.();
   let items: T[] = [];

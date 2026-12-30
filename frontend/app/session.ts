@@ -4,17 +4,18 @@
 import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, CONFLICT, type FolderChange, type NoteMeta, type Tree } from "../api";
+import { api, CONFLICT, type FolderChange, type NoteMeta, reloadAssets, type Tree } from "../api";
 import { readingExtension, readingMode } from "../editor/reading";
 import { filesChanged, setKnownFiles } from "../editor/knownFiles";
-import { createState, type EditorHooks } from "../editor/setup";
+import { type EditorHooks, type MediaHooks, NO_HOOKS } from "../editor/hooks";
+import { createState } from "../editor/setup";
 import { commitTableEdits } from "../editor/widgets/table";
 import { createOutline } from "../ui/outline";
 import { fileTree } from "../ui/tree";
-import { $, bare, baseName, dirOf, joinPath, shiftPath } from "../util";
+import { $, bare, baseName, decodePath, dirOf, hasScheme, joinPath, MOD, shiftPath } from "../util";
 import { pickImage, saveDroppedFile, savePastedImage } from "./attachments";
 import { reportError, setBreadcrumbs, setEdited, setStatus } from "./header";
-import { libraryIsOpen, setLibraryOpen, showEditor } from "./mainPane";
+import { folderIsOpen, setFolderOpen, showEditor, showWelcome } from "./mainPane";
 import { pref } from "./prefs";
 
 const SAVE_DELAY_MS = 300;
@@ -29,10 +30,15 @@ export let notes: NoteMeta[] = [];
 /** Notes opened before the current one, oldest first; orders the quick switcher. */
 export const recent: string[] = [];
 
+/** The untitled note is in the editor: not in any folder yet, so `current` is null. */
+let drafting = false;
+/** The untitled note's save dialog is up. */
+let picking = false;
+
 let tree: Tree = { notes: [], folders: [], assets: [] };
 /** Editor state per visited note, so undo history and cursor survive switching. */
 const states = new Map<string, EditorState>();
-/** The highlighted row in the tree when no note is open (an open PDF). */
+/** The highlighted row in the tree when no note is open (an open PDF or image). */
 let shownFile: string | null = null;
 
 let dirty = false;
@@ -41,7 +47,7 @@ let reloading = false;
 let saveTimer: number | undefined;
 let saving: Promise<void> = Promise.resolve();
 
-export function setTree(next: Tree): void {
+function setTree(next: Tree): void {
   tree = next;
   notes = next.notes;
   setKnownFiles([...next.notes.map((n) => n.path), ...next.assets]);
@@ -51,7 +57,7 @@ export function setTree(next: Tree): void {
 
 export const refreshTree = async () => setTree(await api.listTree());
 
-/** Marks a non-note file (a PDF) as the one shown, for the tree's highlight. */
+/** Marks a non-note file (a PDF or an image) as the one shown, for the tree's highlight. */
 export function showFile(path: string | null): void {
   shownFile = path;
   fileTree.show(tree, current ?? shownFile);
@@ -61,6 +67,7 @@ export function showFile(path: string | null): void {
 export function save(force = false): Promise<void> {
   window.clearTimeout(saveTimer);
   commitTableEdits(view);
+  if (drafting) return keepDraft();
   if (!dirty || !current) return saving;
   const path = current;
   const content = view.state.doc.toString();
@@ -79,6 +86,20 @@ export function save(force = false): Promise<void> {
         else setStatus(`Not saved: ${error}`, "error");
       },
     );
+  return saving;
+}
+
+/** Keeps the untitled note's edits in the app's data folder. */
+function keepDraft(): Promise<void> {
+  if (!dirty) return saving;
+  const content = view.state.doc.toString();
+  dirty = false;
+  saving = saving
+    .then(() => api.writeDraft(content))
+    .catch((error) => {
+      if (drafting) dirty = true;
+      setStatus(`Not saved: ${error}`, "error");
+    });
   return saving;
 }
 
@@ -115,6 +136,16 @@ async function reload(path: string): Promise<void> {
   }
 }
 
+/** Images and files are saved beside the note, so the untitled one must be saved first. */
+async function needsFile(): Promise<null> {
+  if (drafting) setStatus("Save the note first to add files to it", "warning", { label: "Save", run: () => void saveNote() });
+  return null;
+}
+
+/** Set at startup: what a note's images and PDFs do lives in modules that need this one. */
+let mediaHooks: MediaHooks = NO_HOOKS;
+export const setMediaHooks = (hooks: MediaHooks) => (mediaHooks = hooks);
+
 const hooks: EditorHooks = {
   onChange() {
     outline.schedule();
@@ -124,18 +155,20 @@ const hooks: EditorHooks = {
     window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => void save(), SAVE_DELAY_MS);
   },
-  importImage: () => (current ? pickImage(current) : Promise.resolve(null)),
+  importImage: () => (current ? pickImage(current) : needsFile()),
   savePasted: async (file) => {
-    const markup = current ? await savePastedImage(current, file) : null;
+    const markup = current ? await savePastedImage(current, file) : await needsFile();
     if (markup) await refreshTree();
     return markup;
   },
   saveDropped: async (file) => {
-    const markup = current ? await saveDroppedFile(current, file) : null;
+    const markup = current ? await saveDroppedFile(current, file) : await needsFile();
     if (markup) await refreshTree();
     return markup;
   },
   openHref: (href) => void openHref(href),
+  openPdf: (target, page) => mediaHooks.openPdf(target, page),
+  imageMenu: (event, target, remove) => mediaHooks.imageMenu(event, target, remove),
 };
 
 /** Moves the cursor to `line`, or to the heading named `heading`, and centers it. */
@@ -159,6 +192,7 @@ function jumpTo(line?: number, heading?: string): void {
 /** Saves and sets aside the open note (its editor state kept), leaving none open. */
 export async function leaveNote(): Promise<void> {
   await save();
+  drafting = false;
   if (!current) return;
   states.set(current, view.state);
   recent.push(current);
@@ -182,6 +216,7 @@ export async function openNote(path: string, line?: number, heading?: string): P
       recent.push(current);
     }
     current = path;
+    drafting = false;
     shownFile = null;
     dirty = false;
     view.setState(state);
@@ -191,14 +226,76 @@ export async function openNote(path: string, line?: number, heading?: string): P
     setBreadcrumbs(bare(path));
     setEdited(false);
     setStatus("");
-    showEditor(true);
+    showEditor();
     fileTree.show(tree, current);
   } else {
-    // Already open, but version history or a PDF may be covering the editor.
-    showEditor(true);
+    // Already open, but version history may be covering the editor.
+    showEditor();
   }
   jumpTo(line, heading);
   view.focus();
+}
+
+/** Opens the untitled note, as it was left. */
+export async function openDraft(): Promise<void> {
+  await save();
+  if (!drafting) {
+    let text: string;
+    try {
+      text = await api.readDraft();
+    } catch (error) {
+      reportError(error);
+      return;
+    }
+    await leaveNote();
+    // The save failed or hit a conflict, and says so.
+    if (dirty) return;
+    drafting = true;
+    shownFile = null;
+    view.setState(createState(text, "", hooks, pref("reading")));
+    outline.refresh();
+    setBreadcrumbs("Untitled");
+    setEdited(text !== "");
+    setStatus("");
+    showEditor({ untitled: true });
+    fileTree.show(tree, null);
+  }
+  view.focus();
+}
+
+/** ⌘S: saves the open note now; the untitled one asks where, then opens that folder. */
+export async function saveNote(): Promise<void> {
+  await save();
+  if (!drafting || picking) return;
+  picking = true;
+  try {
+    const path = await api.pickDraftFile(draftName(view.state.doc.toString()));
+    if (!path || !drafting) return;
+    // Takes in what was typed since.
+    await save();
+    const { folder, note } = await api.saveDraft(path, view.state.doc.toString());
+    await api.writeDraft("");
+    const { selection } = view.state;
+    await openFolder(folder);
+    // It couldn't be opened, and says so.
+    if (drafting) return;
+    await openNote(note);
+    if (current === note && selection.main.to <= view.state.doc.length) view.dispatch({ selection, scrollIntoView: true });
+  } catch (error) {
+    reportError(error);
+  } finally {
+    picking = false;
+  }
+}
+
+/** A file name for the untitled note: its first line of text, without markup. */
+export function draftName(text: string): string {
+  const line = text.split("\n").find((l) => l.trim()) ?? "";
+  const name = line
+    .replace(/^\s*(#{1,6}|[-*+>]|\d+\.)\s+/, "")
+    .replace(/[\\/:*?"<>|`]/g, "")
+    .replace(/^[.\s]+/, "");
+  return [...name].slice(0, 60).join("").trim() || "Untitled";
 }
 
 export async function createNote(name: string): Promise<string | null> {
@@ -235,7 +332,12 @@ export async function deleted(path: string, undoable: boolean): Promise<void> {
     dirty = false;
     current = null;
     setBreadcrumbs("");
-    showEditor(false);
+    showWelcome();
+  } else if (!current && shownFile && gone(shownFile)) {
+    // The PDF or image on screen went.
+    shownFile = null;
+    setBreadcrumbs("");
+    showWelcome();
   }
   await refreshTree();
   offerUndo(undoable, wasOpen ? () => openNote(wasOpen) : undefined);
@@ -261,25 +363,52 @@ async function undoDelete(afterRestore?: () => unknown): Promise<void> {
 
 /** Follows a link: URLs open in the browser; note paths and `#headings` open here. */
 async function openHref(href: string): Promise<void> {
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return openUrl(href);
+  if (hasScheme(href)) return openUrl(href);
   const [file, heading] = href.split("#");
-  if (!file) return jumpTo(undefined, heading?.replace(/-/g, " "));
-  const path = joinPath(dirOf(current ?? ""), decodeURI(file));
-  if (path && notes.some((n) => n.path === path)) await openNote(path, undefined, heading?.replace(/-/g, " "));
+  const title = heading && decodePath(heading).replace(/-/g, " ");
+  if (!file) return jumpTo(undefined, title);
+  const path = joinPath(dirOf(current ?? ""), decodePath(file));
+  if (path && notes.some((n) => n.path === path)) await openNote(path, undefined, title);
   else setStatus(`No note at ${file}`, "warning");
 }
 
-/** Opens the notes library, on the welcome screen. */
-export async function openLibrary(): Promise<void> {
+/** Opens `path` on the welcome screen. Without it, shows the folder already open (a reloaded window), if any. */
+export async function openFolder(path?: string): Promise<void> {
+  await save();
+  // The save failed or hit a conflict, and says so: stay, or the edits would be lost.
+  if (dirty) return;
   try {
-    const info = await api.openLibrary();
-    setLibraryOpen(true);
+    const info = await api.openFolder(path);
+    if (!info) {
+      $("welcome-new").textContent = (await api.readDraft()) ? "Continue untitled note" : "New note";
+      return;
+    }
+    const left = drafting && (await api.readDraft()) !== "";
+    drafting = false;
+    setFolderOpen(true);
+    states.clear();
+    recent.length = 0;
+    current = null;
+    shownFile = null;
+    $("welcome-new").textContent = "New note";
+    $("folder-name").textContent = info.root.split(/[\\/]/).pop() || info.root;
+    $("folder-name").title = `${info.root}\nClick to open another folder (${MOD} O)`;
     setBreadcrumbs("");
+    setEdited(false);
+    setStatus("");
     setTree(info);
-    showEditor(false);
+    showWelcome();
+    if (left) setStatus("Your untitled note is kept", "info", { label: "Continue", run: () => void openDraft() });
   } catch (error) {
-    showEditor(false, String(error));
+    if (path) reportError(error);
+    else showWelcome(String(error));
   }
+}
+
+/** Asks for a folder and opens it. */
+export async function pickFolder(): Promise<void> {
+  const path = await api.pickFolder();
+  if (path) await openFolder(path);
 }
 
 /**
@@ -290,6 +419,8 @@ async function takeOutsideChanges({ changed, removed, folders }: FolderChange): 
   if (!changed.length && !removed.length && !folders) return;
   for (const path of [...changed, ...removed]) if (path !== current) states.delete(path);
   await refreshTree();
+  // Says only that some non-note file changed, not which.
+  if (folders) reloadAssets();
   if (!current) return;
   if (removed.includes(current)) setStatus(`${baseName(current)} was deleted in another app`, "warning");
   else if (changed.includes(current)) {
@@ -304,5 +435,5 @@ api.onChange((change) => void takeOutsideChanges(change));
 // catch up on changes the watcher may have missed (sleep, a sync tool).
 window.addEventListener("blur", () => void save());
 window.addEventListener("focus", () => {
-  if (libraryIsOpen()) void api.reconcile().then(takeOutsideChanges, () => {});
+  if (folderIsOpen()) void api.reconcile().then(takeOutsideChanges, () => {});
 });

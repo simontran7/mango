@@ -1,0 +1,17 @@
+/* A note on paper (see editor/printSheet.ts): only the print sheet shows, and it flows over the pages. */
+#print-sheet { position: fixed; top: 0; left: 0; width: 720px; visibility: hidden; pointer-events: none; z-index: -1; }
+
+@media print {
+  html, body { height: auto; overflow: visible; background: none; }
+  body > :not(#print-sheet) { display: none !important; }
+  #print-sheet { position: static; width: auto; visibility: visible; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* Flex and scroll boxes don't split over pages. */
+  #print-sheet :is(.cm-editor, .cm-scroller, .cm-content) { display: block !important; height: auto !important; overflow: visible !important; }
+  #print-sheet .cm-scroller { font-size: 11.5pt; }
+  #print-sheet .cm-content { margin: 0; padding: 0; }
+  #print-sheet :is(.cm-layer, .cm-image-handle, .cm-mermaid-controls, .cm-code-copy) { display: none; }
+  #print-sheet .cm-line { orphans: 2; widows: 2; }
+  #print-sheet .cm-heading { break-after: avoid; }
+  #print-sheet :is(.cm-image, .cm-mermaid, .cm-math-block, tr) { break-inside: avoid; }
+  #print-sheet img { max-height: 85vh; }
+}

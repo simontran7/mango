@@ -1,4 +1,4 @@
-import { markdown } from "@codemirror/lang-markdown";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { describe, expect, test } from "vitest";
@@ -41,5 +41,33 @@ describe("a selection over hidden marks", () => {
   test("a selection within a heading's line leaves its ## alone", () => {
     const heading = "## The Greatest Man\n";
     expect(select(heading, 3, 6)).toBe("The");
+  });
+
+  const tasks = "- [ ] one\n    - [x] two\n- [ ] three";
+  const two = tasks.indexOf("    -");
+  const three = tasks.indexOf("- [ ] three");
+
+  test("a checkbox and its text take the hidden - before it too", () => {
+    expect(select(tasks, 2, 9)).toBe("- [ ] one");
+    expect(select(tasks, tasks.indexOf("[x]"), three - 1)).toBe("    - [x] two");
+  });
+
+  test("a checkbox alone goes with its whole prefix", () => {
+    expect(select(tasks, 2, 5)).toBe("- [ ] ");
+  });
+
+  test("just an item's text stays as picked", () => {
+    expect(select(tasks, 6, 9)).toBe("one");
+  });
+
+  test("ending just before a checkbox takes none of its line", () => {
+    expect(select(tasks, 6, three + 2)).toBe(tasks.slice(0, three));
+    expect(select(tasks, 0, tasks.indexOf("[x]"))).toBe(tasks.slice(0, two));
+  });
+
+  test("Shift+Right shrinks a selection past the hidden prefix", () => {
+    let state = EditorState.create({ doc: tasks, selection: EditorSelection.range(9, 0), extensions: [markdown({ base: markdownLanguage }), wholeMarks] });
+    state = state.update({ selection: EditorSelection.range(9, 1), userEvent: "select" }).state;
+    expect(state.selection.main.head).toBe(6);
   });
 });

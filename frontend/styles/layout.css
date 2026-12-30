@@ -1,24 +1,27 @@
 /* The app shell: title bar, panes, note header, buttons, and the editor row with its outline. */
 
 /* Layout */
+:root { --titlebar-h: 38px; }
 #app {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
   height: calc(100vh - var(--titlebar-h));
 }
-:root { --titlebar-h: 38px; }
 /* The title bar the app draws under macOS's window buttons (left). */
 #titlebar {
   height: var(--titlebar-h);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 80px;
+  padding: 0 116px;
+  position: relative;
   border-bottom: 1px solid var(--border);
   background: var(--bg-pane);
   -webkit-user-select: none;
   user-select: none;
 }
+/* Just right of the window buttons, as in Finder, so it stays put when the sidebar hides. */
+#sidebar-toggle { position: absolute; left: 82px; width: 26px; height: 26px; }
 /* VS Code's "command center": the folder's name in a search box. */
 #command-center {
   display: flex;
@@ -42,15 +45,14 @@
   flex-direction: column;
   min-height: 0;
   background: var(--bg-pane);
+  border-right: 1px solid var(--border);
 }
-#sidebar { border-right: 1px solid var(--border); }
 /* Like a native sidebar: clicks select rows, never text. The name box stays editable. */
 #sidebar, #note-header, .context-menu { -webkit-user-select: none; user-select: none; }
 #sidebar input { -webkit-user-select: text; user-select: text; }
 /* The hidden sidebar leaves the grid, so #main takes the only column. */
 #app.sidebar-hidden { grid-template-columns: minmax(0, 1fr); }
 #app.sidebar-hidden #sidebar { display: none; }
-#sidebar-toggle { display: flex; padding: 3px; margin-left: -4px; border-radius: 4px; color: var(--muted); flex-shrink: 0; }
 #main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 @media (max-width: 800px) {
   #app { grid-template-columns: 200px minmax(0, 1fr); }
@@ -70,8 +72,11 @@
   white-space: nowrap;
   overflow: hidden;
 }
-#library-name {
+#folder-name {
   min-width: 0;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -81,6 +86,7 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+#folder-name:hover { background: var(--accent-soft); }
 #note-path { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden; font-size: 15px; }
 .crumb { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .crumb svg, .crumb-sep svg { flex-shrink: 0; }
@@ -94,9 +100,9 @@
   padding: 6px 8px;
   border-radius: 6px;
   color: var(--muted);
+  font-size: 15px;
   text-align: left;
 }
-.sidebar-search { font-size: 15px; }
 .sidebar-search:hover { color: var(--text); background: var(--accent-soft); }
 /* Unsaved edits: a small dot after the open note's name. */
 #note-path.edited .crumb.current::after { content: ""; width: 6px; height: 6px; margin-left: 2px; border-radius: 50%; background: var(--muted); }
@@ -139,7 +145,6 @@
 /* The editor and, beside it, the outline panel. */
 #editor-row { display: flex; flex: 1; min-height: 0; }
 #editor-row #editor { flex: 1; min-width: 0; }
-#editor[hidden] + #outline { display: none; }
 #outline {
   width: 220px;
   flex-shrink: 0;
@@ -170,7 +175,7 @@
 }
 .outline-item:hover { color: var(--text); background: var(--accent-soft); }
 .outline-item.current { color: var(--text); border-left-color: var(--accent); }
-#outline-toggle { display: flex; padding: 3px; border-radius: 4px; color: var(--muted); flex-shrink: 0; }
+#outline-toggle, #export-button { display: flex; padding: 3px; border-radius: 4px; color: var(--muted); flex-shrink: 0; }
 #outline-toggle.active { color: var(--accent); }
 
 /* Motion, quick and slight (as in Linear and Things): side panels slide in,

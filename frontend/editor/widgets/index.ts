@@ -3,7 +3,7 @@
 export { notePath } from "./base";
 export { MermaidWidget } from "./diagrams";
 export { MathWidget } from "./math";
-export { imageActions, ImageWidget, pdfActions, PdfEmbedWidget } from "./media";
+export { ImageWidget, PdfEmbedWidget } from "./media";
 export {
   bulletCenterEm,
   BulletWidget,
@@ -16,6 +16,7 @@ export {
   HrWidget,
   ListIndentWidget,
   ParenWidget,
+  TapeHintWidget,
   ToggleWidget,
 } from "./marks";
 export { editTable, enterTables, TableWidget } from "./table";

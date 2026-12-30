@@ -2,43 +2,47 @@
 
 import { EditorView, WidgetType } from "@codemirror/view";
 import { api } from "../../api";
+import { IMAGE_EXT } from "../../ui/fileIcons";
+import { lineIcon } from "../../ui/icons";
 import { mountPdf, type PdfHandle } from "../../ui/pdfView";
-import { baseName } from "../../util";
-import { cssWidth, notePath, SourceWidget } from "./base";
-
-/**
- * Right-click on a rendered image. Set by the app: `remove` deletes the
- * image's markdown or `<img>` from the note.
- */
-export const imageActions = {
-  /** `remove` takes the image out of the note and returns a function that puts it back. */
-  menu: (_e: MouseEvent, _target: string, _remove: () => (() => void) | undefined): void => {},
-};
+import { baseName, decodePath } from "../../util";
+import { editorHooks } from "../hooks";
+import { cssWidth, htmlAttr, notePath, SourceWidget } from "./base";
 
 /** A picture frame with a slash through it: an image that isn't there. */
-const BROKEN_IMAGE = `<svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M14.25 10.5V4.75a2 2 0 0 0-2-2H5.5M1.75 4.5v6.75a2 2 0 0 0 2 2h8.5"/><path d="M1.5 1.5l13 13"/><path d="M2 11.5l3.2-3"/><circle cx="10.5" cy="5.75" r=".9"/></svg>`;
+const BROKEN_IMAGE = lineIcon(`<path d="M14.25 10.5V4.75a2 2 0 0 0-2-2H5.5M1.75 4.5v6.75a2 2 0 0 0 2 2h8.5"/><path d="M1.5 1.5l13 13"/><path d="M2 11.5l3.2-3"/><circle cx="10.5" cy="5.75" r=".9"/>`, 18, 1.3);
 
 export class ImageWidget extends SourceWidget {
   constructor(
     readonly target: string,
     readonly alt: string,
-    /** Shown under the image when set (a block figure, like the decks' art slides). */
-    readonly caption = "",
     /** An `<img width>`: pixels when bare ("300"), else any CSS length ("50%"). */
     readonly width = "",
+    /** On its own line: a centered figure, captioned with its alt text, like the decks' art slides. */
+    readonly figure = false,
   ) {
     super();
   }
 
+  /** Returns the widget for an `<img>` tag. */
+  static fromTag(html: string, figure: boolean): ImageWidget {
+    return new ImageWidget(htmlAttr(html, "src"), htmlAttr(html, "alt"), htmlAttr(html, "width"), figure);
+  }
+
+  /** The figure's caption; a file's name (as Notion exports name images) says nothing, so it's left out. */
+  private get caption(): string {
+    return this.figure && !IMAGE_EXT.test(this.alt.trim()) ? this.alt : "";
+  }
+
   eq(other: ImageWidget): boolean {
     return (
-      other.target === this.target && other.alt === this.alt && other.caption === this.caption && other.width === this.width
+      other.target === this.target && other.alt === this.alt && other.width === this.width && other.figure === this.figure
     );
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const dom = document.createElement(this.caption ? "div" : "span");
-    dom.className = this.caption ? "cm-image cm-figure" : "cm-image";
+    const dom = document.createElement(this.figure ? "div" : "span");
+    dom.className = this.figure ? "cm-image cm-figure" : "cm-image";
     const img = document.createElement("img");
     img.alt = this.alt;
     if (this.width) img.style.width = cssWidth(this.width);
@@ -46,7 +50,7 @@ export class ImageWidget extends SourceWidget {
     img.onerror = () => {
       // A card: red broken-image icon, what's wrong, and the path the note asks for.
       dom.className = "cm-missing";
-      dom.innerHTML = `${BROKEN_IMAGE}<span class="cm-missing-text"><span class="cm-missing-title">Image not found</span><span class="cm-missing-path"></span></span>`;
+      dom.innerHTML = `<span class="cm-missing-card">${BROKEN_IMAGE}<span class="cm-missing-text"><span class="cm-missing-title">Image not found</span><span class="cm-missing-path"></span></span></span>`;
       dom.querySelector(".cm-missing-path")!.textContent = this.target;
       dom.title = "Click to edit the path";
       view.requestMeasure();
@@ -63,7 +67,7 @@ export class ImageWidget extends SourceWidget {
     handle.title = "Drag to resize";
     frame.append(img, handle);
     dom.append(frame);
-    addResize(view, dom, img, handle, Boolean(this.caption));
+    addResize(view, dom, img, handle, this.figure);
     if (this.caption) {
       const caption = document.createElement("div");
       caption.className = "cm-figcaption";
@@ -71,7 +75,7 @@ export class ImageWidget extends SourceWidget {
       dom.append(caption);
     }
     dom.addEventListener("contextmenu", (e) => {
-      imageActions.menu(e as MouseEvent, this.target, () => removeWidgetSource(view, dom));
+      view.state.facet(editorHooks).imageMenu(e as MouseEvent, this.target, () => removeWidgetSource(view, dom));
     });
     return this.revealOnClick(dom, view);
   }
@@ -157,13 +161,9 @@ function withWidth(source: string, width: number): string {
   const md = /^!\[([^\]]*)\]\(([^)\s]+)[^)]*\)$/.exec(source.trim());
   if (!md) return source;
   const attr = (v: string) => v.replace(/"/g, "&quot;");
-  return `<img src="${attr(md[2])}" alt="${attr(md[1])}" width="${width}">`;
+  // The indentation stays: it can hold the image in a list.
+  return `${/^\s*/.exec(source)![0]}<img src="${attr(md[2])}" alt="${attr(md[1])}" width="${width}">`;
 }
-
-/** Set by the app: opens an embedded PDF (`target` as written in the note) in the full pane. */
-export const pdfActions = {
-  open: (_target: string, _page: number): void => {},
-};
 
 const pdfHandles = new WeakMap<HTMLElement, PdfHandle>();
 
@@ -193,12 +193,12 @@ export class PdfEmbedWidget extends WidgetType {
     const bar = document.createElement("div");
     bar.className = "cm-pdf-bar";
     const name = document.createElement("span");
-    name.textContent = decodeURI(baseName(file));
+    name.textContent = decodePath(baseName(file));
     const open = document.createElement("button");
     open.className = "text-button";
     open.textContent = "Open";
     open.title = "Open in the full pane";
-    open.addEventListener("click", () => pdfActions.open(file, pdfHandles.get(dom)?.page() ?? page));
+    open.addEventListener("click", () => view.state.facet(editorHooks).openPdf(file, pdfHandles.get(dom)?.page() ?? page));
     bar.append(name, open);
     const host = document.createElement("div");
     host.className = "cm-pdf-host";
@@ -206,10 +206,10 @@ export class PdfEmbedWidget extends WidgetType {
     dom.append(bar, host);
     void (async () => {
       try {
-        const path = await api.assetPath(decodeURI(file), view.state.facet(notePath));
+        const path = await api.assetPath(file, view.state.facet(notePath));
         if (!path) throw new Error(`no file ${file}`);
         const handle = await mountPdf(host, await api.readFile(path), page);
-        if (!dom.isConnected && !host.isConnected) return handle.destroy();
+        if (!dom.isConnected) return handle.destroy();
         pdfHandles.set(dom, handle);
       } catch (error) {
         dom.className = "cm-widget-error";

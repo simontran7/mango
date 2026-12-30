@@ -5,11 +5,11 @@
 // as one change to that cell alone; the rest of the table keeps its spacing.
 
 import { redo, undo } from "@codemirror/commands";
+import type { ChangeSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { api } from "../../api";
 import { openMenu } from "../../ui/contextMenu";
-import { MOD } from "../../util";
-import { type ChangeSpec } from "@codemirror/state";
+import { IS_MAC, unquote } from "../../util";
 import { columnCount, deleteRow, editColumn, format, insertRow, parseRows, setCell, type Table, tableAt } from "../tableModel";
 import { cssWidth, escapeHtml, htmlAttr, notePath, renderMath, SourceWidget } from "./base";
 
@@ -53,7 +53,7 @@ const ALIGN = { "": "left", l: "left", c: "center", r: "right" } as const;
 
 /** The rows a table shows: its header and body, without the `---` row. */
 function shownRows(source: string) {
-  const { rows, aligns } = parseRows(source.split("\n").map((line) => line.replace(/^\s*>\s?/, "")).join("\n"));
+  const { rows, aligns } = parseRows(unquote(source));
   return { rows: rows.filter((_, i) => i !== 1), aligns };
 }
 
@@ -74,6 +74,18 @@ function loadImages(root: HTMLElement, view: EditorView): void {
       if (url) img.src = url;
     });
   }
+}
+
+/**
+ * Makes a cell's text box wide enough for its text and the caret. WebKit's
+ * `field-sizing` leaves out the caret, so with it at the end the text scrolled
+ * a pixel or two and lost its left edge.
+ */
+function fitInput(input: HTMLInputElement): void {
+  input.style.width = "";
+  input.style.width = `${input.scrollWidth + 1}px`;
+  // It may have scrolled already, before it grew.
+  if (input.scrollWidth <= input.clientWidth) input.scrollLeft = 0;
 }
 
 const position = (cell: HTMLElement) => ({ row: Number(cell.dataset.row), col: Number(cell.dataset.col) });
@@ -193,6 +205,7 @@ class DrawnTable {
       cell.classList.add("cm-cell-editing");
       cell.replaceChildren(input);
     }
+    fitInput(input);
     input.focus();
     const end = input.value.length;
     if (caret === "all") input.setSelectionRange(0, end);
@@ -235,6 +248,10 @@ class DrawnTable {
 
   private listen(): void {
     const inputOf = (e: Event) => (e.target as HTMLElement).closest<HTMLInputElement>(".cm-cell-input");
+    this.dom.addEventListener("input", (e) => {
+      const input = inputOf(e);
+      if (input) fitInput(input);
+    });
     const cellOf = (el: HTMLElement) => el.closest<HTMLElement>("[data-row]")!;
     // A toggle's label in a cell opens or closes it, without editing the cell.
     const summaryOf = (e: Event) => (e.target as HTMLElement).closest("summary");
@@ -251,6 +268,9 @@ class DrawnTable {
       if (e.button !== 0 || inputOf(e)) return;
       e.preventDefault();
       this.onMouseDown(e);
+      // Text selected before would stay shaded. After the cell has focus, or enterTables would pick a cell itself.
+      const { main } = this.view.state.selection;
+      if (!main.empty) this.view.dispatch({ selection: { anchor: main.head } });
     });
     this.dom.addEventListener("contextmenu", (e) => {
       const cell = (e.target as HTMLElement).closest<HTMLElement>("[data-row]");
@@ -344,7 +364,7 @@ class DrawnTable {
     const view = this.view;
     const lastRow = this.cells.length - 1;
     const ncol = this.cells[0]?.length ?? 1;
-    const mod = MOD === "⌘" ? e.metaKey : e.ctrlKey;
+    const mod = IS_MAC ? e.metaKey : e.ctrlKey;
     const collapsed = input.selectionStart === input.selectionEnd;
     const atStart = collapsed && input.selectionStart === 0;
     const atEnd = collapsed && input.selectionEnd === input.value.length;
@@ -398,8 +418,12 @@ class DrawnTable {
     } else if (mod && e.key.toLowerCase() === "z") {
       // Typing not yet in the document is dropped first; then the editor's undo, not the text box's own.
       const committed = this.cells[row]?.[col] ?? "";
-      if (!e.shiftKey && input.value !== committed) stop(() => (input.value = committed));
-      else stop(() => (e.shiftKey ? redo : undo)(view));
+      if (!e.shiftKey && input.value !== committed) {
+        stop(() => {
+          input.value = committed;
+          fitInput(input);
+        });
+      } else stop(() => (e.shiftKey ? redo : undo)(view));
     } else if (mod && (e.key === "b" || e.key === "i")) {
       // Bold and italic as markdown, like the editor's own keys.
       e.preventDefault();

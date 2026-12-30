@@ -245,10 +245,7 @@ fn retained(entries: &[LogEntry], now: u64) -> Vec<LogEntry> {
 
 /// Returns the well-formed entries of a log, skipping torn or corrupt lines.
 fn parse_log(log: &str) -> Vec<LogEntry> {
-    log.lines()
-        .filter_map(|line| serde_json::from_str::<LogEntry>(line).ok())
-        .filter(|entry| is_sha256_hex(&entry.hash))
-        .collect()
+    log.lines().filter_map(|line| serde_json::from_str::<LogEntry>(line).ok()).filter(|entry| is_sha256_hex(&entry.hash)).collect()
 }
 
 fn is_sha256_hex(hash: &str) -> bool {
@@ -281,10 +278,7 @@ fn files_under(dir: &Path) -> io::Result<Vec<PathBuf>> {
 /// with std's hasher, in this app's data folder or the one from before the rename.
 fn adopt_legacy_history(data_dir: &Path, root: &str, dir: &Path) {
     let key = format!("{:016x}", hash(root));
-    let found = [data_dir.to_path_buf(), legacy_app_dir(data_dir)]
-        .into_iter()
-        .map(|d| d.join("versions").join(&key))
-        .find(|d| d.is_dir());
+    let found = [data_dir.to_path_buf(), legacy_app_dir(data_dir)].into_iter().map(|d| d.join("versions").join(&key)).find(|d| d.is_dir());
     if let Some(old) = found {
         let moved = dir.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::rename(&old, dir));
         if let Err(e) = moved {
@@ -297,18 +291,6 @@ fn adopt_legacy_history(data_dir: &Path, root: &str, dir: &Path) {
 fn history_dir(data_dir: &Path, root: &Path) -> PathBuf {
     // SHA-256, not std's hasher, whose output may change between Rust releases.
     data_dir.join("versions").join(&sha256_hex(&root.to_string_lossy())[..16])
-}
-
-/// Moves the history of the folder at `from` to the folder at `to`, which has
-/// none yet, when the folder itself moved there.
-pub fn move_history(data_dir: &Path, from: &Path, to: &Path) -> io::Result<()> {
-    // Opening the old history first adopts one an older build kept elsewhere.
-    drop(History::new(data_dir, from));
-    let (old, new) = (history_dir(data_dir, from), history_dir(data_dir, to));
-    if old.is_dir() && !new.exists() {
-        fs::rename(old, new)?;
-    }
-    Ok(())
 }
 
 fn sha256_hex(text: &str) -> String {
@@ -333,16 +315,6 @@ mod tests {
 
     fn pause() {
         std::thread::sleep(Duration::from_millis(2));
-    }
-
-    #[test]
-    fn history_follows_a_moved_folder() {
-        let data_dir = std::env::temp_dir().join(format!("notes-history-moved-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&data_dir);
-        History::new(&data_dir, Path::new("/old")).keep("a.md", "one", true).unwrap();
-        move_history(&data_dir, Path::new("/old"), Path::new("/new")).unwrap();
-        assert_eq!(History::new(&data_dir, Path::new("/new")).versions("a.md").len(), 1);
-        let _ = fs::remove_dir_all(&data_dir);
     }
 
     #[test]

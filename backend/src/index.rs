@@ -5,11 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::Path;
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde::Serialize;
 
+use crate::markdown::{decode_path, lines_with_code};
 use crate::state::hash;
 use crate::{folder, relink};
 
@@ -21,21 +20,14 @@ struct Note {
     links: Box<[String]>,
 }
 
+/// A note, as listed to the frontend.
 #[derive(Serialize, Clone)]
 pub struct NoteMeta {
     pub path: String,
     pub title: String,
 }
 
-/// One line that matched a search.
-#[derive(Serialize)]
-pub struct LineRef {
-    pub path: String,
-    pub title: String,
-    pub line: usize,
-    pub text: String,
-}
-
+/// The notes, folders and assets of one folder.
 #[derive(Default)]
 pub struct Index {
     notes: BTreeMap<String, Note>,
@@ -51,55 +43,6 @@ pub struct Tree {
     pub folders: Vec<String>,
     /// Non-note files (images and the like), for the file tree.
     pub assets: Vec<String>,
-}
-
-static INLINE_CODE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`\n]*`").unwrap());
-
-fn stem(path: &str) -> &str {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.strip_suffix(".md").unwrap_or(name)
-}
-
-fn decode(href: &str) -> String {
-    href.replace("%20", " ")
-}
-
-/// Lines outside fenced code blocks, with inline code blanked out, so a
-/// `# ` inside code isn't taken for the title.
-fn prose_lines(content: &str) -> impl Iterator<Item = (usize, String)> + '_ {
-    let mut fence: Option<String> = None;
-    content.lines().enumerate().filter_map(move |(i, line)| {
-        let trimmed = line.trim_start_matches([' ', '>']).trim_start();
-        let marker: String = trimmed.chars().take_while(|&c| c == '`' || c == '~').collect();
-        if marker.len() >= 3 {
-            match &fence {
-                None => fence = Some(marker),
-                Some(open) if marker.starts_with(open.as_str()) => fence = None,
-                Some(_) => {}
-            }
-            return None;
-        }
-        if fence.is_some() {
-            return None;
-        }
-        Some((i + 1, INLINE_CODE_RE.replace_all(line, "").into_owned()))
-    })
-}
-
-/// The first `# ` heading outside code, or the file name.
-fn title(path: &str, content: &str) -> String {
-    prose_lines(content)
-        .find_map(|(_, line)| line.strip_prefix("# ").map(|t| t.trim().to_string()))
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| stem(path).to_string())
-}
-
-pub fn snippet(line: &str) -> String {
-    let line = line.trim();
-    match line.char_indices().nth(200) {
-        Some((cut, _)) => format!("{}…", &line[..cut]),
-        None => line.to_string(),
-    }
 }
 
 impl Index {
@@ -120,17 +63,20 @@ impl Index {
         index
     }
 
-    pub fn set_assets(&mut self, mut assets: Vec<String>) {
+    /// Replaces the assets.
+    fn set_assets(&mut self, mut assets: Vec<String>) {
         assets.sort();
         self.assets = assets;
     }
 
+    /// Adds an asset, unless it's there already.
     pub fn add_asset(&mut self, path: &str) {
         if let Err(at) = self.assets.binary_search_by(|a| a.as_str().cmp(path)) {
             self.assets.insert(at, path.to_string());
         }
     }
 
+    /// Removes an asset, if it's there.
     pub fn remove_asset(&mut self, path: &str) {
         self.assets.retain(|a| a != path);
     }
@@ -147,7 +93,7 @@ impl Index {
         }
     }
 
-    /// Removes a folder and everything indexed under it. False if it wasn't a folder.
+    /// Removes a folder and everything indexed under it; returns whether it was one.
     pub fn remove_folder(&mut self, path: &str) -> bool {
         if !self.folders.remove(path) {
             return false;
@@ -159,14 +105,17 @@ impl Index {
         true
     }
 
+    /// Returns the folder-relative paths of the assets, in order.
     pub fn assets(&self) -> &[String] {
         &self.assets
     }
 
+    /// Returns what the file tree shows.
     pub fn tree(&self) -> Tree {
         Tree { notes: self.list(), folders: self.folders.iter().cloned().collect(), assets: self.assets.clone() }
     }
 
+    /// Indexes the note at `path`, or indexes it again.
     pub fn upsert(&mut self, path: &str, content: &str) {
         if let Some((parent, _)) = path.rsplit_once('/') {
             self.add_folder(parent);
@@ -177,27 +126,17 @@ impl Index {
 
     /// Returns the notes with a link or image pointing at any of `targets`.
     pub fn linking_to(&self, targets: &HashSet<String>) -> Vec<String> {
-        self.notes
-            .iter()
-            .filter(|(_, note)| note.links.iter().any(|link| targets.contains(link)))
-            .map(|(path, _)| path.clone())
-            .collect()
+        self.notes.iter().filter(|(_, note)| note.links.iter().any(|link| targets.contains(link))).map(|(path, _)| path.clone()).collect()
     }
 
     /// Moves every entry at `from` or under it to `to`.
     pub fn rename(&mut self, from: &str, to: &str) {
         let prefix = format!("{from}/");
         let shift = |p: &str| (p == from || p.starts_with(&prefix)).then(|| format!("{to}{}", &p[from.len()..]));
-        let notes: Vec<String> = self.notes.keys().filter(|p| shift(p).is_some()).cloned().collect();
-        for old in notes {
-            let note = self.notes.remove(&old).expect("listed above");
-            self.notes.insert(shift(&old).expect("listed above"), note);
-        }
-        let folders: Vec<String> = self.folders.iter().filter(|p| shift(p).is_some()).cloned().collect();
-        for old in folders {
-            self.folders.remove(&old);
-            self.folders.insert(shift(&old).expect("listed above"));
-        }
+        let notes = std::mem::take(&mut self.notes);
+        self.notes = notes.into_iter().map(|(path, note)| (shift(&path).unwrap_or(path), note)).collect();
+        let folders = std::mem::take(&mut self.folders);
+        self.folders = folders.into_iter().map(|path| shift(&path).unwrap_or(path)).collect();
         let assets = std::mem::take(&mut self.assets);
         self.set_assets(assets.into_iter().map(|a| shift(&a).unwrap_or(a)).collect());
         if let Some((parent, _)) = to.rsplit_once('/') {
@@ -218,37 +157,43 @@ impl Index {
         (changed, removed, self.folders != newer.folders || self.assets != newer.assets)
     }
 
+    /// Removes a note, if it's there.
     pub fn remove(&mut self, path: &str) {
         self.notes.remove(path);
     }
 
+    /// Returns whether there's a note at `path`.
     pub fn contains(&self, path: &str) -> bool {
         self.notes.contains_key(path)
     }
 
+    /// Returns every note, in path order.
     pub fn list(&self) -> Vec<NoteMeta> {
-        self.notes
-            .iter()
-            .map(|(path, note)| NoteMeta { path: path.clone(), title: note.title.clone() })
-            .collect()
+        self.notes.iter().map(|(path, note)| NoteMeta { path: path.clone(), title: note.title.clone() }).collect()
     }
 
     /// Finds an image or other asset named by a note: relative to the note
     /// first, then from the folder root, then by file name anywhere.
     pub fn resolve_asset(&self, name: &str, from: &str) -> Option<String> {
-        let name = decode(name);
+        let name = decode_path(name);
         for candidate in [folder::join(folder::parent_dir(from), &name), folder::join("", &name)].into_iter().flatten() {
             if self.assets.binary_search(&candidate).is_ok() {
                 return Some(candidate);
             }
         }
         let file = name.rsplit('/').next()?;
-        self.assets
-            .iter()
-            .filter(|a| a.rsplit('/').next() == Some(file))
-            .min_by_key(|a| (a.matches('/').count(), a.len()))
-            .cloned()
+        self.assets.iter().filter(|a| a.rsplit('/').next() == Some(file)).min_by_key(|a| (a.matches('/').count(), a.len())).cloned()
     }
+}
+
+/// Returns the note's first `# ` heading outside code, or else its file name.
+fn title(path: &str, content: &str) -> String {
+    lines_with_code(content)
+        .filter(|(_, code)| !code)
+        .find_map(|(line, _)| line.strip_prefix("# "))
+        .map(|heading| heading.replace('`', "").trim().to_string())
+        .filter(|heading| !heading.is_empty())
+        .unwrap_or_else(|| folder::file_stem(Path::new(path)))
 }
 
 #[cfg(test)]
@@ -265,9 +210,9 @@ mod tests {
 
     #[test]
     fn titles_come_from_the_first_heading_or_the_file_name() {
-        let idx = index(&[("a/c.md", "intro\n# The C language\n## More"), ("b.md", "no heading")]);
+        let idx = index(&[("a/c.md", "intro\n# The C language\n## More"), ("b.md", "```\n# comment\n```"), ("c.md", "# Using `sed`")]);
         let titles: Vec<_> = idx.list().into_iter().map(|n| n.title).collect();
-        assert_eq!(titles, ["The C language", "b"]);
+        assert_eq!(titles, ["The C language", "b", "Using sed"]);
     }
 
     #[test]
@@ -303,10 +248,11 @@ mod tests {
     #[test]
     fn assets_resolve_relative_then_by_name() {
         let mut idx = Index::default();
-        idx.set_assets(vec!["img/x.png".into(), "notes/img/x.png".into(), "notes/y.svg".into()]);
+        idx.set_assets(vec!["img/x.png".into(), "notes/img/x.png".into(), "notes/y.svg".into(), "café.png".into()]);
         assert_eq!(idx.resolve_asset("img/x.png", "notes/a.md").as_deref(), Some("notes/img/x.png"));
         assert_eq!(idx.resolve_asset("img/x.png", "a.md").as_deref(), Some("img/x.png"));
         assert_eq!(idx.resolve_asset("y.svg", "a.md").as_deref(), Some("notes/y.svg"));
+        assert_eq!(idx.resolve_asset("caf%C3%A9.png", "a.md").as_deref(), Some("café.png"));
         assert_eq!(idx.resolve_asset("../../z.png", "a.md"), None);
     }
 }

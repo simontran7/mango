@@ -2,6 +2,7 @@
 
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { isWebOrData } from "./util";
 
 export interface NoteMeta {
   path: string;
@@ -34,6 +35,12 @@ export interface FolderInfo extends Tree {
   root: string;
 }
 
+/** Where a draft was saved: the folder to open, and the note's path in it. */
+export interface SavedDraft {
+  folder: string;
+  note: string;
+}
+
 /** How a save's error starts when the file changed on disk since the app read it. */
 export const CONFLICT = "conflict: ";
 
@@ -43,9 +50,27 @@ export interface FolderChange {
   folders: boolean;
 }
 
+/**
+ * Goes in the URL of every image from the folder. The webview caches images
+ * by URL, so one replaced on disk would keep showing its old version.
+ */
+let assetVersion = Date.now();
+const versioned = (url: string) => `${url.replace(/\?v=\d+$/, "")}?v=${assetVersion}`;
+
+/** Loads the images on screen again, after files changed on disk. */
+export function reloadAssets(): void {
+  assetVersion++;
+  const base = convertFileSrc("");
+  for (const img of document.querySelectorAll("img")) {
+    if (img.src.startsWith(base)) img.src = versioned(img.src);
+  }
+}
+
 export const api = {
-  /** Opens `path`, or the last folder when omitted. */
-  openLibrary: () => invoke<FolderInfo>("open_library"),
+  /** Opens `path`; when omitted, returns the folder already open (a reloaded window), or null if none is. */
+  openFolder: (path?: string) => invoke<FolderInfo | null>("open_folder", { path: path ?? null }),
+  /** Asks for a folder to open; null if cancelled. */
+  pickFolder: () => invoke<string | null>("pick_folder"),
   listTree: () => invoke<Tree>("list_tree"),
   /** Reads the folder again for changes the watcher missed. */
   reconcile: () => invoke<FolderChange>("reconcile"),
@@ -54,8 +79,10 @@ export const api = {
   /** Saves a note; rejects with an error starting with `CONFLICT` if it changed on disk since read, unless `force`. */
   writeNote: (path: string, content: string, force = false) => invoke<void>("write_note", { path, content, force }),
   createNote: (path: string) => invoke<string>("create_note", { path }),
-  /** Moves a note (with `.md`) or folder to the Trash after a native confirm; false if cancelled. */
-  /** "trashed" when the item went to a Trash that can't say where, so it can't be put back. */
+  /**
+   * Moves a note (with `.md`), file or folder to the Trash after a native confirm.
+   * "trashed" when the Trash can't say where it put the item, so it can't be put back.
+   */
   deletePath: (path: string) => invoke<"cancelled" | "trashed" | "undoable">("delete_path", { path }),
   /** Puts the last deleted item back from the Trash; its path, or null if nothing to undo. */
   undoDelete: () => invoke<string | null>("undo_delete"),
@@ -78,13 +105,22 @@ export const api = {
   openAsset: (path: string) => invoke<void>("open_asset", { path }),
   /** Picks an image, copies it beside `note` under `images/`; its note-relative path, or null if cancelled. */
   importImage: (note: string) => invoke<string | null>("import_image", { note }),
+  /** The untitled note's text, "" if there is none. */
+  readDraft: () => invoke<string>("read_draft"),
+  /** Keeps the untitled note across launches; empty text removes it. */
+  writeDraft: (content: string) => invoke<void>("write_draft", { content }),
+  /** Asks where to save the untitled note, suggesting `name`; the file's path, or null if cancelled. */
+  pickDraftFile: (name: string) => invoke<string | null>("pick_draft_file", { name }),
+  saveDraft: (path: string, content: string) => invoke<SavedDraft>("save_draft", { path, content }),
+  /** Asks where to save the page's print sheet as a PDF named `name`, and writes it; its path, or null if cancelled. */
+  exportPdf: (name: string) => invoke<string | null>("export_pdf", { name }),
   search: (query: string) => invoke<LineRef[]>("search", { query }),
 
   /** URL the webview can load for an image a note refers to. */
   async assetUrl(target: string, from: string): Promise<string | null> {
-    if (/^(https?:|data:)/i.test(target)) return target;
-    const abs = await invoke<string | null>("resolve_asset", { target, from });
-    return abs && convertFileSrc(abs);
+    if (isWebOrData(target)) return target;
+    const abs = await invoke<string | null>("resolve_asset", { target, from }).catch(() => null);
+    return abs && versioned(convertFileSrc(abs));
   },
 
   onChange: (cb: (change: FolderChange) => void): Promise<UnlistenFn> =>

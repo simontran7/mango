@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+      - run: npm ci
+      - run: npm test
+      # Also type-checks, and makes the dist/ folder the backend builds against.
+      - run: npm run build
+      - run: cargo fmt --check
+        working-directory: backend
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: backend
+      - run: cargo test --locked
+        working-directory: backend

@@ -3,36 +3,82 @@
 
 /* Editor */
 #editor { flex: 1; min-height: 0; overflow: hidden; }
-#editor .cm-editor { height: 100%; background: var(--bg); }
-#editor .cm-editor.cm-focused { outline: none; }
-#editor .cm-scroller { font-family: var(--font-body); font-size: 18px; line-height: 1.5; }
+:is(#editor, #print-sheet) .cm-editor { height: 100%; background: var(--bg); }
+:is(#editor, #print-sheet) .cm-editor.cm-focused { outline: none; }
+:is(#editor, #print-sheet) .cm-scroller { font-family: var(--font-body); font-size: 18px; line-height: 1.5; }
 /* Latin Modern is drawn for print; unhinted at 18px it renders light and soft.
    A hairline stroke thickens it toward how the PDF decks look. */
-#editor .cm-content { -webkit-text-stroke: 0.2px currentColor; text-rendering: geometricPrecision; }
-#editor .cm-content .katex, #editor .cm-codeblock, #editor .cm-inline-code { -webkit-text-stroke: 0; }
-#editor .cm-content {
-  max-width: 750px;
-  margin: 0 auto;
-  padding: 4rem 1.5rem 40vh;
+:is(#editor, #print-sheet) .cm-content { -webkit-text-stroke: 0.2px currentColor; text-rendering: geometricPrecision; }
+:is(#editor, #print-sheet) .cm-content .katex, :is(#editor, #print-sheet) .cm-codeblock, :is(#editor, #print-sheet) .cm-inline-code { -webkit-text-stroke: 0; }
+:is(#editor, #print-sheet) .cm-content {
+  /* A centered column, with space on top. All margins: the editor misplaces the
+     shading of a selection by any padding on the top or left. */
+  --column: calc(750px - 3rem);
+  margin: 4rem max(1.5rem, calc((100% - var(--column)) / 2)) 0;
+  min-height: calc(100% - 4rem);
+  padding: 0 0 40vh;
   caret-color: var(--text);
 }
-#editor .cm-cursor { border-left-color: var(--text); }
-#editor .cm-selectionBackground,
-#editor .cm-focused .cm-selectionBackground { background: var(--selection) !important; }
+:is(#editor, #print-sheet) .cm-cursor { border-left-color: var(--text); }
+:is(#editor, #print-sheet) .cm-selectionBackground,
+:is(#editor, #print-sheet) .cm-focused .cm-selectionBackground { background: var(--selection) !important; }
 /* Above the line backgrounds (callouts, boxes, code), which would hide it;
    translucent, so the text under it stays readable. */
-#editor .cm-selectionLayer { z-index: 1 !important; pointer-events: none; }
+:is(#editor, #print-sheet) .cm-selectionLayer { z-index: 1 !important; pointer-events: none; }
 .cm-selectionMatch { background: var(--accent-soft); }
 
 /* Headings, as on the old site: GitHub's sizes, centered h1, a rule under h2.
    `#editor .cm-line` outranks CodeMirror's own line padding, which otherwise wins. */
 .cm-heading { font-weight: 700; line-height: 1.2; color: var(--heading); }
-#editor .cm-line.cm-h1 { font-size: 2em; text-align: center; padding-bottom: 0.3em; }
-#editor .cm-line.cm-h2 { font-size: 1.5em; padding-top: 0.9em; padding-bottom: 0.4em; border-bottom: 1px solid var(--border); }
-#editor .cm-line.cm-h3 { font-size: 1.25em; padding-top: 0.6em; }
-#editor .cm-line.cm-h4 { font-size: 1em; padding-top: 0.4em; }
-#editor .cm-line.cm-h5 { font-size: 0.875em; padding-top: 0.4em; }
-#editor .cm-line.cm-h6 { font-size: 0.85em; padding-top: 0.4em; }
+/* The level in the left margin of the heading being edited (see editor/headings.ts).
+   Each --label-line is a bit over its heading's line height, which centers the
+   label on the lowercase letters of the first line. */
+:is(#editor, #print-sheet) .cm-line.cm-heading-label { position: relative; }
+.cm-heading-label::before {
+  content: attr(data-level);
+  position: absolute;
+  right: calc(100% + 2px);
+  width: 18px;
+  /* Three lines of text, the lower two cut short for the level's number. */
+  --rule: linear-gradient(var(--label-rule), var(--label-rule)) no-repeat;
+  --middle: calc(var(--label-line) / 2);
+  background:
+    var(--rule) 0 calc(var(--middle) - 5px) / 18px 1.5px,
+    var(--rule) 0 var(--middle) / 9px 1.5px,
+    var(--rule) 0 calc(var(--middle) + 5px) / 9px 1.5px;
+  padding-top: 3px;
+  text-align: right;
+  white-space: nowrap;
+  font: 700 10px var(--font-ui);
+  line-height: var(--label-line);
+  -webkit-text-stroke: 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+.cm-heading-label { --label-rule: color-mix(in srgb, var(--muted) 50%, transparent); }
+.cm-heading-label:hover { --label-rule: var(--accent); }
+.cm-heading-label:hover::before { color: var(--accent); }
+/* h1 is centered, so its label goes in the line, just before the text; the
+   negative margin gives its width back, so the text stays centered. */
+.cm-h1 { --label-line: 13px; }
+.cm-h1.cm-heading-label::before { position: static; display: inline-block; margin: 0 8px 0 -26px; vertical-align: 3.5px; }
+.cm-h2 { --label-line: 40px; }
+.cm-h3 { --label-line: 34px; }
+.cm-h4 { --label-line: 26px; }
+.cm-h5 { --label-line: 23px; }
+.cm-h6 { --label-line: 22px; }
+/* The `#`s, seen with the cursor in them, in the interface's font: Latin Modern's are slanted and heavy. */
+.cm-heading-mark { font-family: var(--font-ui); font-weight: 400; -webkit-text-stroke: 0; }
+:is(#editor, #print-sheet) .cm-line.cm-h1 { font-size: 2em; text-align: center; padding-bottom: 0.3em; }
+:is(#editor, #print-sheet) .cm-line.cm-h2 { font-size: 1.5em; padding-top: 0.9em; }
+/* GitHub's rule: 0.3em under the text, with 16px below it. It is drawn inside the
+   padding, not as a border, because lines can't have margins to make that gap. */
+:is(#editor, #print-sheet) .cm-line.cm-h2 { position: relative; padding-bottom: calc(0.3em + 17px); }
+.cm-line.cm-h2::after { content: ""; position: absolute; left: 0; right: 0; bottom: 16px; height: 1px; background: var(--border); pointer-events: none; }
+:is(#editor, #print-sheet) .cm-line.cm-h3 { font-size: 1.25em; padding-top: 0.6em; }
+:is(#editor, #print-sheet) .cm-line.cm-h4 { font-size: 1em; padding-top: 0.4em; }
+:is(#editor, #print-sheet) .cm-line.cm-h5 { font-size: 0.875em; padding-top: 0.4em; }
+:is(#editor, #print-sheet) .cm-line.cm-h6 { font-size: 0.85em; padding-top: 0.4em; }
 
 .cm-em { font-style: italic; }
 .cm-strong { font-weight: 700; }
@@ -49,7 +95,7 @@
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
-/* Links: bold, no underline, color shift on hover (old site), in the definition-box olive. */
+/* Links: bold, no underline, color shift on hover (old site), in the definition-box blue. */
 .cm-link { color: var(--link); font-weight: 600; cursor: pointer; transition: color 0.2s ease; }
 .cm-link:hover { color: var(--link-hover); }
 /* A bare URL has no spaces, so without this a long one drops whole onto the
@@ -67,6 +113,17 @@
 }
 .cm-link-source, .cm-math-source { color: var(--muted); }
 .cm-math-source { font-family: var(--font-mono); font-size: 0.85em; }
+
+/* Tape over an answer (see editor/tape.ts): the strip is solid and everything
+   in it is invisible. Links under it can't be hovered or opened. */
+.cm-tape, .cm-tape-peeled { border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.cm-tape { background: var(--accent); }
+.cm-tape, .cm-tape * { color: transparent !important; -webkit-text-stroke-color: transparent !important; }
+.cm-tape * { background: none !important; pointer-events: none; }
+.cm-tape .cm-math, .cm-tape img { visibility: hidden; }
+.cm-tape-hint { color: var(--bg) !important; padding: 0 0.4em; }
+.cm-tape-peeled, .cm-tape-source { background: var(--accent-soft); }
+.cm-content[contenteditable="false"] :is(.cm-tape, .cm-tape-peeled) { cursor: pointer; }
 
 /* Inline math is one atomic box. KaTeX positions its boxes relatively, and in
    an editable line WebKit can repaint those at their old place after you type
@@ -115,11 +172,14 @@
 .cm-widget-error { font-family: var(--font-ui); font-size: 13px; color: rgb(var(--caution)); }
 /* A missing image, after Slack's and Notion's "file unavailable" tiles: a
    pale red tile, no border, the icon in a stronger red circle, two lines. */
-.cm-missing {
+/* Space around a block widget is never a margin: the editor doesn't measure
+   those, and every click below would land lines off. */
+.cm-missing { padding: 0.4em 0; }
+.cm-missing-card {
   display: inline-flex;
   align-items: center;
   gap: 12px;
-  margin: 0.4em 0;
+  vertical-align: bottom;
   padding: 10px 18px 10px 10px;
   border-radius: 10px;
   background: rgba(var(--caution), 0.07);
@@ -143,7 +203,6 @@
    Without alt text it has no caption and its element is a <span>: inline, it
    would measure one text line tall while the picture is far taller, and every
    click and arrow key below it would land lines off. */
-.cm-content > .cm-image { display: block; }
 .cm-image img { display: block; max-width: 100%; height: auto; margin: 0.6em auto; border-radius: 6px; }
 /* The frame holds the image and its resize handle, sized to the image. */
 .cm-image-frame { position: relative; display: inline-block; max-width: 100%; vertical-align: bottom; }
@@ -165,9 +224,11 @@
 .cm-figure .cm-image-handle { bottom: calc(0.5em - 5px); }
 .cm-image-frame:hover .cm-image-handle, .resizing .cm-image-handle { opacity: 1; }
 .resizing, .resizing * { cursor: nwse-resize !important; }
-/* A figure with its caption, like the decks' art slides: \scriptsize, muted, italic. */
+/* An image on its own line, centered, with its caption, like the decks' art slides: \scriptsize, muted, italic. */
 .cm-figure { text-align: center; padding: 0.4em 0; }
-.cm-figure img { max-height: 70vh; margin: 0 auto 0.5em; }
+.cm-figure img { margin: 0 auto 0.5em; }
+/* Only without a width of its own (set inline): limiting the height then would squash it. */
+.cm-figure img:not([style*="width"]) { max-height: 70vh; }
 .cm-figcaption { font-size: 0.7em; font-style: italic; color: var(--muted); }
 /* <details><summary>Sources</summary>: a Notion-style toggle. Closed, the block
    folds to this one line; open, the chevron turns and the content shows. */
@@ -186,14 +247,14 @@
 }
 .cm-summary-chevron:hover { color: var(--link-hover); }
 /* Full size. The triangle's center is 0.53em into its 1em box; shifted to the
-   dot's center (0.32em into its slot, see BulletWidget), and its middle to the capitals' middle. */
-.cm-summary-chevron svg { display: block; width: 1em; height: 1em; position: relative; left: -0.21em; top: 0.15em; transition: transform 0.12s; }
+   dot's center (0.32em into its slot, see BulletWidget), and its middle to the lowercase letters' middle. */
+.cm-summary-chevron svg { display: block; width: 1em; height: 1em; position: relative; left: -0.21em; top: 0.28em; transition: transform 0.12s; }
 .cm-summary-chevron.open svg { transform: rotate(90deg); }
 /* Lines of an open toggle, indented under its title like a nested list, with
    the same faint guide as listGuides draws, dropping from the open chevron's
    middle: rotated about its box's center (0.5em), shifted left 0.21em.
    List lines set their own padding and guides inline; they add these vars. */
-#editor .cm-line.cm-details-body {
+:is(#editor, #print-sheet) .cm-line.cm-details-body {
   /* Set per line by its nesting depth (see toggleBody in livePreview.ts). */
   padding-left: calc(6px + var(--toggle-indent));
   background-image: var(--toggle-guide);
@@ -203,7 +264,7 @@
 }
 /* After the body rule, so a toggle nested in another's body keeps its chevron
    slot, one indent step in. */
-#editor .cm-line.cm-summary-line { padding-left: calc(6px + var(--toggle-indent, 0em) + 1em); text-indent: -1em; }
+:is(#editor, #print-sheet) .cm-line.cm-summary-line { padding-left: calc(6px + var(--toggle-indent, 0em) + 1em); text-indent: -1em; }
 /* Enumerate numbers in the structure color, as beamer draws them. */
 .cm-list-number { color: var(--accent); }
 
@@ -221,6 +282,10 @@
 }
 .cm-callout.cm-box-title { padding-top: 1rem !important; padding-bottom: 0.6rem !important; color: rgb(var(--c)); font-size: 1em; font-family: var(--font-callout); font-weight: 500; }
 .cm-callout.cm-box-last { padding-bottom: 1rem !important; }
+/* Rounded like the titled boxes. */
+.cm-callout.cm-box-title { border-radius: 6px 6px 0 0; }
+.cm-callout.cm-box-last { border-radius: 0 0 6px 6px; }
+.cm-callout.cm-box-title.cm-box-last { border-radius: 6px; }
 .cm-callout-tip { --c: var(--tip); }
 .cm-callout-important { --c: var(--important); }
 .cm-callout-warning { --c: var(--warning); }
@@ -229,7 +294,7 @@
 .cm-callout .cm-callout-label svg { flex-shrink: 0; }
 
 /* Titled boxes, for any callout kind but GitHub's five alerts (definition,
-   proposition, example, remark…), all in olive. A solid title bar over a bordered, tinted body. */
+   proposition, example, remark…), all in blue. A solid title bar over a bordered, tinted body. */
 .cm-env {
   --c: var(--env-definition);
   --cb: var(--env-definition-bg);
@@ -246,7 +311,7 @@
   padding: 0.25em 1rem !important;
 }
 /* Source shown on the title line (cursor on it): highlight colors like the
-   accent olive would vanish into the bar, so everything takes the bar's text color. */
+   accent blue would vanish into the bar, so everything takes the bar's text color. */
 .cm-env.cm-box-title span:not(.cm-callout-label) { color: inherit; }
 .cm-env.cm-box-first { padding-top: 0.6rem !important; }
 .cm-env.cm-box-last { border-bottom: 1px solid var(--c); border-radius: 0 0 6px 6px; padding-bottom: 0.6rem !important; }
@@ -285,7 +350,7 @@
 .cm-codeblock.cm-code-last:is(.cm-callout, .cm-env)::before { border-radius: 0 0 8px 8px; }
 .cm-codeblock.cm-code-first.cm-code-last:is(.cm-callout, .cm-env)::before { border-radius: 8px; }
 /* Code that ends the box: the box's bottom padding stays tint below the inset. */
-.cm-callout.cm-codeblock.cm-code-last.cm-box-last { --bottom: 1rem; }
+.cm-callout.cm-codeblock.cm-code-last.cm-box-last { --bottom: 1rem; border-radius: 0 0 6px 6px; }
 .cm-env.cm-codeblock.cm-code-last.cm-box-last { --bottom: 0.6rem; border-bottom: 1px solid var(--c); border-radius: 0 0 6px 6px; }
 
 /* Bullets: beamer's [circle] item, a dot in the structure color. Sub-items are
@@ -295,7 +360,7 @@
    It's inherited, and inline-blocks inside the line (KaTeX builds formulas
    from them; also images, checkboxes) apply it, shifting them left over the
    words before them. Only the line itself should indent. */
-#editor .cm-line * { text-indent: 0; }
+:is(#editor, #print-sheet) .cm-line * { text-indent: 0; }
 .cm-bullet { display: inline-block; text-indent: 0; color: var(--accent); }
 .cm-list-indent { display: inline-block; }
 /* Size and left margin come from BulletWidget; raised so its middle sits 0.375em
@@ -359,9 +424,11 @@
 .cm-table-edit .cm-cell-editing { box-shadow: inset 0 0 0 2px var(--accent); }
 .cm-cell-input {
   all: unset;
+  box-sizing: border-box;
+  /* Plus room for the caret: see fitInput in table.ts. */
   field-sizing: content;
-  min-width: 2ch;
-  max-width: 100%;
+  min-width: calc(2ch + 0.3em);
+  max-width: calc(100% + 0.3em);
   font: inherit;
   color: inherit;
   text-align: inherit;
@@ -373,16 +440,16 @@
 }
 
 /* A PDF embedded in a note. */
-.cm-pdf-embed { margin: 0.6em 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-family: var(--font-ui); }
-.cm-pdf-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 4px 12px; font-size: 12px; color: var(--muted); background: var(--bg-pane); border-bottom: 1px solid var(--border); }
-.cm-pdf-host { position: relative; height: 520px; background: var(--bg-pane); color: var(--muted); font-size: 12px; display: flex; align-items: center; justify-content: center; }
+.cm-pdf-embed { padding: 0.6em 0; font-family: var(--font-ui); }
+.cm-pdf-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 4px 12px; font-size: 12px; color: var(--muted); background: var(--bg-pane); border: 1px solid var(--border); border-radius: 8px 8px 0 0; }
+.cm-pdf-host { overflow: hidden; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 8px 8px; position: relative; height: 520px; background: var(--bg-pane); color: var(--muted); font-size: 12px; display: flex; align-items: center; justify-content: center; }
 .cm-pdf-host.pdf-host { display: block; }
 
 /* Code block header: language pill left, copy button right. */
 /* Inline, so the fence line keeps its normal height (a block flex box made it tall). */
 .cm-code-head { display: inline-flex; align-items: center; justify-content: space-between; width: 100%; vertical-align: top; line-height: 1.4; }
 /* Copy button as on the old field-notes site: an icon-only clipboard at half
-   strength, full on hover, a checkmark after copying; in the theme's olive. */
+   strength, full on hover, a checkmark after copying; in the theme's blue. */
 .cm-code-copy {
   display: flex;
   /* Stays right when there's no language pill (space-between puts a lone item left). */
@@ -401,8 +468,11 @@
 .cm-mermaid {
   position: relative;
   overflow: hidden;
-  margin: 0.6em 0;
-  border-radius: 8px;
+  /* The space above and below, as a border; the corners round inside it. */
+  border: 0 solid transparent;
+  border-width: 0.6em 0;
+  border-radius: 8px / calc(8px + 0.6em);
+  background-clip: padding-box;
   font-family: var(--font-ui);
   font-size: 13px;
   color: var(--muted);
@@ -412,7 +482,7 @@
   user-select: none;
 }
 .cm-mermaid.dragging { cursor: grabbing; }
-.cm-mermaid:hover, .cm-mermaid.zoomed { background: var(--bg-pane); }
+.cm-mermaid:hover, .cm-mermaid.zoomed { background-color: var(--bg-pane); }
 .cm-mermaid-stage { display: flex; justify-content: center; padding: 0.6em 0; }
 .cm-mermaid-stage svg { max-width: 100%; height: auto; }
 /* Zoom controls, top-right on hover (always while zoomed). */

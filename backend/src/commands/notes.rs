@@ -7,6 +7,7 @@ use tauri::State;
 use crate::history::Version;
 use crate::state::{AppState, Result};
 
+/// Creates an empty folder. Fails if it already exists.
 #[tauri::command]
 pub fn create_folder(state: State<AppState>, path: String) -> Result<()> {
     state.with_open(|f| f.create_folder(&path))

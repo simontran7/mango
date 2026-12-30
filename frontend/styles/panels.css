@@ -7,7 +7,6 @@
 .welcome-logo { display: block; width: 260px; height: 260px; margin: 0 auto 32px; color: var(--text); opacity: 0.07; }
 #welcome p { color: var(--muted); }
 #welcome-actions { display: flex; flex-direction: column; gap: 2px; width: 420px; margin: 0 auto; }
-#welcome-actions[hidden] { display: none; }
 #welcome-actions button {
   display: flex;
   align-items: center;
@@ -71,7 +70,7 @@
 
 /* Autocomplete */
 .cm-tooltip { background: var(--bg-raised) !important; border: 1px solid var(--border) !important; border-radius: 10px; font-family: var(--font-ui); }
-/* Completion menus ("/" commands, [[links]]): a rounded floating card. */
+/* The "/" commands' menu: a rounded floating card. */
 .cm-tooltip.cm-tooltip-autocomplete {
   padding: 4px;
   overflow: hidden;
@@ -93,9 +92,8 @@
 }
 .cm-tooltip-autocomplete .cm-completionLabel { color: var(--text); }
 .cm-tooltip-autocomplete .cm-completionMatchedText { text-decoration: none; font-weight: 600; }
-.cm-tooltip-autocomplete .cm-completionDetail { margin-left: auto; font-style: normal; font-size: 12px; color: var(--muted); }
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionDetail { margin-left: auto; font-style: normal; font-size: 12px; color: var(--muted); }
 .cm-tooltip-autocomplete ul li[aria-selected] { background: var(--accent-soft) !important; color: var(--text) !important; }
-.cm-completionDetail { color: var(--muted); margin-left: 1em; font-style: normal !important; }
 
 /* Find widget (frontend/editor/findWidget.ts), after VS Code's */
 .cm-searchMatch { background: color-mix(in srgb, var(--warning-hl) 35%, transparent); border-radius: 2px; }
@@ -115,7 +113,6 @@
 }
 .find-rows { display: flex; flex-direction: column; gap: 4px; }
 .find-row { display: flex; align-items: center; gap: 2px; }
-.find-row[hidden] { display: none; }
 .find-field {
   display: flex;
   align-items: center;
@@ -155,7 +152,7 @@
 .find-toggle:hover, .find-button:hover, .find-expander:hover { color: var(--text); background: var(--accent-soft); }
 .find-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .find-word { text-decoration: underline; text-underline-offset: 2px; }
-.find-expander { height: 26px; align-self: stretch; height: auto; }
+.find-expander { align-self: stretch; height: auto; }
 .find-expander svg { transition: transform 0.1s; }
 .find-expander.open svg { transform: rotate(90deg); }
 .find-status { min-width: 72px; padding: 0 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
@@ -196,6 +193,14 @@
 .pdf-host .pdfViewer { padding: 16px 0; }
 .pdf-host .pdfViewer .page { margin: 0 auto 16px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); border-radius: 2px; overflow: hidden; }
 
+/* Image pane: the image scaled down to fit, or at full size in a scrolling box. */
+#image-pane { position: relative; flex: 1; min-height: 0; background: var(--bg-pane); }
+#image-host { position: absolute; inset: 0; display: flex; overflow: auto; padding: 24px; }
+/* Auto margins center it, and unlike centering by alignment keep its top left reachable when it overflows. */
+#image-host img { flex-shrink: 0; margin: auto; max-width: 100%; max-height: 100%; }
+#image-host img.zoomable { cursor: zoom-in; }
+#image-host img.full { max-width: none; max-height: none; cursor: zoom-out; }
+
 /* Version history, Google Docs style: the chosen version in the middle with its
    changes marked, the list of versions by day on the right. */
 #history-view { display: flex; flex: 1; min-height: 0; }
@@ -231,7 +236,6 @@
 }
 .cm-diff-added.cm-diff-current { background: color-mix(in srgb, rgb(var(--diff)) 30%, var(--bg)); }
 .cm-diff-removed.cm-diff-current { background: color-mix(in srgb, rgb(var(--diff)) 18%, var(--bg)); }
-/* A blank line added or removed, as on GitHub: the whole empty line is tinted. */
 /* A blank line added or removed, as on GitHub: the whole empty line is tinted. */
 .cm-diff-blank-added { --diff: var(--tip); }
 .cm-diff-blank-removed { --diff: var(--caution); }

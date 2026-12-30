@@ -1,13 +1,13 @@
 // The PDF pane: a PDF from the folder shown in place of the editor, with a
-// toolbar for the page, zoom and find. PDFs embedded in notes open here too.
+// toolbar for the page, zoom and find. PDFs embedded in notes open here too
+// (see mediaHooks.ts).
 
 import { api } from "../api";
-import { pdfActions } from "../editor/widgets";
 import { mountPdf, type PdfHandle } from "../ui/pdfView";
 import { $ } from "../util";
-import { reportError, setBreadcrumbs, setStatus } from "./header";
+import { setBreadcrumbs, setStatus } from "./header";
 import { onPaneChange, showPdfPane } from "./mainPane";
-import { current, leaveNote, showFile } from "./session";
+import { leaveNote, showFile } from "./session";
 
 /** The PDF shown, if any. */
 let shown: string | null = null;
@@ -17,7 +17,6 @@ onPaneChange(() => {
   pdf?.destroy();
   pdf = null;
   shown = null;
-  $("pdf-pane").hidden = true;
 });
 
 /** Opens a PDF from the folder (root-relative path) at `page`. */
@@ -48,16 +47,6 @@ export async function openPdf(path: string, page = 1): Promise<void> {
 
 /** Focuses the find box (⌘F while a PDF is open). */
 export const focusFind = () => ($("pdf-find") as HTMLInputElement).select();
-
-// An embedded PDF's "Open" button: `target` is as written in the note.
-pdfActions.open = (target, page) => {
-  const note = current;
-  if (!note) return;
-  api
-    .assetPath(decodeURI(target), note)
-    .then((path) => (path ? openPdf(path, page) : setStatus(`No file ${target}`, "warning")))
-    .catch(reportError);
-};
 
 // Toolbar: page box (Enter jumps), zoom, find (Enter next, Shift+Enter previous).
 $("pdf-page").addEventListener("change", (e) => {

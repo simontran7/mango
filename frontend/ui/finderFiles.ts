@@ -1,9 +1,11 @@
 // Files dropped from Finder: dropped folders are walked so their files can
 // be copied with the same structure.
 
+import { childPath } from "../util";
+
 /** A name not yet used in `dir`, so a dropped folder never merges into an existing one. */
 function freeFolderName(dir: string, name: string, exists: (path: string) => boolean): string {
-  const taken = (n: string) => exists(dir ? `${dir}/${n}` : n);
+  const taken = (n: string) => exists(childPath(dir, n));
   let next = name;
   for (let i = 2; taken(next); i++) next = `${name}-${i}`;
   return next;
@@ -31,14 +33,14 @@ export async function collect(
     if (entry.name.startsWith(".")) return; // .DS_Store, .git and the like
     if (entry.isFile) out.push({ dir, file: await fileOf(entry as FileSystemFileEntry) });
     else if (entry.isDirectory) {
-      const sub = dir ? `${dir}/${entry.name}` : entry.name;
+      const sub = childPath(dir, entry.name);
       for (const child of await children(entry as FileSystemDirectoryEntry)) await walk(child, sub);
     }
   };
   for (const entry of entries) {
     if (entry.isDirectory) {
       const name = freeFolderName(into, entry.name, folderExists);
-      const top = into ? `${into}/${name}` : name;
+      const top = childPath(into, name);
       for (const child of await children(entry as FileSystemDirectoryEntry)) await walk(child, top);
     } else await walk(entry, into);
   }

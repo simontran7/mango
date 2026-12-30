@@ -1,21 +1,21 @@
-//! Backend of the notes app. It owns everything on disk: reading and
-//! writing notes, watching the notes library for outside edits, the note index,
+//! Mango's backend. It owns everything on disk: reading and
+//! writing notes, watching the open folder for outside edits, the note index,
 //! and search. The frontend draws everything else.
 
 mod commands;
 mod folder;
 mod history;
 mod index;
-mod library;
 #[cfg(target_os = "macos")]
 mod macos;
+mod markdown;
 mod open_folder;
 mod relink;
 mod search;
 mod state;
 mod watch;
 
-use commands::{files, notes, open, tools};
+use commands::{draft, export, files, notes, open, search as search_command};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -26,7 +26,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(state::AppState::default())
         .invoke_handler(tauri::generate_handler![
-            open::open_library,
+            open::open_folder,
+            open::pick_folder,
             open::list_tree,
             open::reconcile,
             notes::create_folder,
@@ -45,7 +46,12 @@ pub fn run() {
             files::open_asset,
             files::asset_path,
             files::resolve_asset,
-            tools::search,
+            draft::read_draft,
+            draft::write_draft,
+            draft::pick_draft_file,
+            draft::save_draft,
+            export::export_pdf,
+            search_command::search,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");

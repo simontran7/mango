@@ -1,10 +1,11 @@
 // The note header: breadcrumbs for the open file, and a status message.
 
 import { iconFor } from "../ui/fileIcons";
+import { lineIcon } from "../ui/icons";
 import { $ } from "../util";
 
-const FOLDER = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.75 4.5a1.75 1.75 0 0 1 1.75-1.75h2.4l1.6 1.6h5a1.75 1.75 0 0 1 1.75 1.75v5.65a1.75 1.75 0 0 1-1.75 1.75H3.5a1.75 1.75 0 0 1-1.75-1.75z"/></svg>`;
-const SEPARATOR = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>`;
+const FOLDER = lineIcon(`<path d="M1.75 4.5a1.75 1.75 0 0 1 1.75-1.75h2.4l1.6 1.6h5a1.75 1.75 0 0 1 1.75 1.75v5.65a1.75 1.75 0 0 1-1.75 1.75H3.5a1.75 1.75 0 0 1-1.75-1.75z"/>`);
+const SEPARATOR = lineIcon(`<path d="M6 4l4 4-4 4"/>`, 12, 1.5);
 
 /** Shows `path` as folder crumbs ending in the file; notes come without ".md". */
 export function setBreadcrumbs(path: string): void {
@@ -35,13 +36,11 @@ let toastTimer = 0;
 
 export type StatusKind = "info" | "success" | "warning" | "error";
 
-const svg = (body: string) =>
-  `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 const TOAST_ICONS: Record<StatusKind, string> = {
-  info: svg(`<circle cx="8" cy="8" r="6.25"/><path d="M8 7.25v3.75"/><path d="M8 5h.01"/>`),
-  success: svg(`<circle cx="8" cy="8" r="6.25"/><path d="M5.5 8.25l1.75 1.75 3.25-3.5"/>`),
-  warning: svg(`<path d="M7.1 2.6a1 1 0 0 1 1.8 0l5.2 9.6a1 1 0 0 1-.9 1.5H2.8a1 1 0 0 1-.9-1.5z"/><path d="M8 6.5v3"/><path d="M8 11.5h.01"/>`),
-  error: svg(`<circle cx="8" cy="8" r="6.25"/><path d="M6 6l4 4M10 6l-4 4"/>`),
+  info: lineIcon(`<circle cx="8" cy="8" r="6.25"/><path d="M8 7.25v3.75"/><path d="M8 5h.01"/>`, 16, 1.4),
+  success: lineIcon(`<circle cx="8" cy="8" r="6.25"/><path d="M5.5 8.25l1.75 1.75 3.25-3.5"/>`, 16, 1.4),
+  warning: lineIcon(`<path d="M7.1 2.6a1 1 0 0 1 1.8 0l5.2 9.6a1 1 0 0 1-.9 1.5H2.8a1 1 0 0 1-.9-1.5z"/><path d="M8 6.5v3"/><path d="M8 11.5h.01"/>`, 16, 1.4),
+  error: lineIcon(`<circle cx="8" cy="8" r="6.25"/><path d="M6 6l4 4M10 6l-4 4"/>`, 16, 1.4),
 };
 
 /** A button in the toast, like "Undo". */

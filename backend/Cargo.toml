@@ -20,10 +20,14 @@ regex = "1"
 grep-regex = "0.1.15"
 grep-searcher = "0.1.18"
 sha2 = "0.10"
+percent-encoding = "2"
 notify-debouncer-full = "0.8"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-foundation = { version = "0.3", features = ["NSUserDefaults", "NSString", "NSFileManager", "NSURL", "NSError"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", features = ["NSDictionary", "NSUserDefaults", "NSString", "NSFileManager", "NSURL", "NSError"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "objc2-app-kit"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 trash = "5"

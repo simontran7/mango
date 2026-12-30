@@ -1,0 +1,13 @@
+<!-- The app icon. After a change, run `npm run tauri icon backend/icons/icon.svg` to redraw the other files here. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5f86c2"/><stop offset="1" stop-color="#2c4a78"/></linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#edf1f7"/></linearGradient>
+  </defs>
+  <rect x="50" y="50" width="412" height="412" rx="92" fill="url(#tile)"/>
+  <path d="M165 125H290L365 200V375a20 20 0 0 1-20 20H165a20 20 0 0 1-20-20V145a20 20 0 0 1 20-20z" fill="url(#page)"/>
+  <path d="M290 125L365 200H310a20 20 0 0 1-20-20z" fill="#cbd6e6"/>
+  <rect x="180" y="235" width="150" height="17" rx="8.5" fill="#4467a0"/>
+  <rect x="180" y="275" width="150" height="17" rx="8.5" fill="#a9bcd8"/>
+  <rect x="180" y="315" width="95" height="17" rx="8.5" fill="#a9bcd8"/>
+</svg>

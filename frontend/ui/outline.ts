@@ -4,6 +4,7 @@
 
 import { syntaxTree } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
+import { TAPE_TEXT } from "../editor/tape";
 
 interface Heading {
   level: number;
@@ -16,6 +17,8 @@ function clean(text: string): string {
   return text
     .replace(/^\s{0,3}#{1,6}\s+/, "")
     .replace(/\s+#+\s*$/, "")
+    // Tape stays covered here too.
+    .replace(TAPE_TEXT, "▇▇▇")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/(\*\*|__|\*|_|`|~~)/g, "")
     .trim();

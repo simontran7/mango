@@ -2,14 +2,17 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::markdown::decode_path;
 use crate::state::{AppState, Result};
 
 /// What came of a delete.
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Deleted {
     Cancelled,
@@ -77,11 +80,12 @@ pub async fn import_image(app: AppHandle, state: State<'_, AppState>, note: Stri
 /// named by the `dir` header (root-relative, "" for the root), as the `name`
 /// header or a free variant of it (name-2.pdf, …). Returns its root-relative path.
 #[tauri::command]
-pub fn save_file(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Result<String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+pub fn save_file(state: State<AppState>, request: Request<'_>) -> Result<String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected file bytes".into());
     };
-    let header = |key: &str| request.headers().get(key).and_then(|v| v.to_str().ok()).map(percent_decode);
+    // Headers must be ASCII, so the frontend escapes them.
+    let header = |key: &str| request.headers().get(key).and_then(|v| v.to_str().ok()).map(|v| decode_path(v).into_owned());
     let dir = header("dir").unwrap_or_default();
     let name = header("name").ok_or("missing name")?;
     state.with_open(|f| f.save_file(&dir, &name, bytes))
@@ -89,13 +93,13 @@ pub fn save_file(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Re
 
 /// Returns a folder file's raw bytes (a PDF, say), sent as binary rather than JSON.
 #[tauri::command]
-pub async fn read_file(state: State<'_, AppState>, path: String) -> Result<tauri::ipc::Response> {
+pub async fn read_file(state: State<'_, AppState>, path: String) -> Result<Response> {
     let file = state.with_open(|f| f.resolve(&path))?;
     let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(file))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("can't read {path}: {e}"))?;
-    Ok(tauri::ipc::Response::new(bytes))
+    Ok(Response::new(bytes))
 }
 
 /// Opens a file from the folder (an image, say) in the system's default app.
@@ -115,26 +119,6 @@ pub fn asset_path(state: State<AppState>, target: String, from: String) -> Resul
 #[tauri::command]
 pub fn resolve_asset(state: State<AppState>, target: String, from: String) -> Result<Option<String>> {
     state.with_open(|f| Ok(f.resolve_asset(&target, &from).map(|rel| f.root().join(rel).to_string_lossy().into_owned())))
-}
-
-/// Decodes `encodeURIComponent` output (IPC headers must be ASCII).
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let Ok(b) = u8::from_str_radix(&text[i + 1..i + 3], 16)
-        {
-            out.push(b);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Moves `target` to the Trash and returns where it landed, if the platform

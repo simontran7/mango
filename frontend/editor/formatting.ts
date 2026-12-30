@@ -34,9 +34,9 @@ function insertLink(view: EditorView): boolean {
 }
 
 /**
- * Mod-b / Mod-i: wraps the selection in `marker` (`**` bold, `_` italic), or
- * unwraps it when it's already wrapped, inside or just outside the selection.
- * With nothing selected it inserts a pair and puts the cursor between.
+ * Wraps the selection in `marker` (`**` bold, `_` italic), or unwraps it when
+ * it's already wrapped, inside or just outside the selection. With nothing
+ * selected it inserts a pair and puts the cursor between.
  */
 function toggleWrap(marker: string) {
   return (view: EditorView): boolean => {
